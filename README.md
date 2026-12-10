@@ -55,6 +55,16 @@ The window uses this same API, so changes made by other programs show up in it a
 
 ## Install
 
+On the headset, in Desktop Mode, open **Konsole** and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HresTonoseZ/software-vr-frame-awake/main/packaging/get.sh | bash
+```
+
+Then open **FrameAwake** from the **+** menu or the desktop.
+
+### From a PC
+
 CI builds the package and publishes it to the `builds` branch. From a PC, over SSH:
 
 ```bash
