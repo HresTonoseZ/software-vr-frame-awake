@@ -15,7 +15,7 @@
 
 namespace fa {
 
-constexpr const char* kVersion = "1.2.0";
+constexpr const char* kVersion = "1.3.0";
 #ifndef FRAMEAWAKE_COMMIT
 #define FRAMEAWAKE_COMMIT ""
 #endif

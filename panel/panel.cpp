@@ -397,7 +397,7 @@ void Panel::page_developers() {
   command_row("frameawake set timeout never", "Never turn the screens off");
   command_row("frameawake release · apply", "Put SteamVR back but keep the settings / apply them again");
   command_row("frameawake autostart on · off", "Start with the headset: settings stay active while SteamVR runs");
-  command_row("frameawake update [--install]", "Check GitHub for a newer build, or install it");
+  command_row("frameawake update [--install]", "Check GitHub releases for a newer version, or install it");
   ImGui::Dummy(ImVec2(1, 16));
   note("Path: ~/.local/bin/frameawake. Exit code 0 on success, 1 on error (see \"error\"), 2 on bad usage. "
        "Add --pretty for indented JSON. Changes made here show up in the window at once.");
@@ -412,16 +412,16 @@ void Panel::page_about() {
 
   section("Updates");
   const bool checking = upd_.state == UpdateInfo::State::Checking;
-  std::string text = "Get the newest build from GitHub.";
+  std::string text = "Get the newest release from GitHub.";
   ImU32 colour = 0;
   if (checking)
     text = "Checking GitHub...";
   else if (upd_.state == UpdateInfo::State::Done && !upd_.ok)
     text = upd_.error, colour = kWarn;
   else if (upd_.state == UpdateInfo::State::Done && upd_.available)
-    text = "A new build is available: " + short_sha(upd_.latest), colour = kGreen;
+    text = "A new version is available: " + upd_.latest, colour = kGreen;
   else if (upd_.state == UpdateInfo::State::Done)
-    text = "You have the newest build.";
+    text = "You have the newest version.";
   note(text.c_str(), colour);
   if (upd_.state == UpdateInfo::State::Done && upd_.ok && upd_.available) {
     if (button("Update now", true)) start_update();

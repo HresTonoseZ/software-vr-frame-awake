@@ -104,7 +104,7 @@ int update(bool install, bool pretty) {
   const std::string script = dir + "/update.sh";
   if (access(script.c_str(), R_OK) != 0) return fail("update.sh not found next to frameawake", pretty);
   std::vector<std::string> a = {"bash",       script,           "--repo",   fa::kRepo,
-                                "--current",  fa::kCommit,      "--asset",  "frameawake-aarch64.tar.gz",
+                                "--current",  fa::kVersion,     "--asset",  "frameawake-aarch64.tar.gz",
                                 "--dir",      "frameawake",     "--mode",   install ? "install" : "check"};
   if (install) {
     a.insert(a.end(), {"--stop", "frameawake", "--restart", dir + "/frameawake"});
