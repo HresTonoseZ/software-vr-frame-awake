@@ -121,6 +121,10 @@ void Panel::set_timeout(int minutes) {
 }
 
 void Panel::set_autostart(bool on) {
+  // A second tap right after the first (VR pointer bounce, or tapping again
+  // before the switch moved) would undo the change.
+  if (now_s_ < autostart_tap_until_s_) return;
+  autostart_tap_until_s_ = now_s_ + 1.0;
   autostart_ = on;
   local_until_s_ = now_s_ + 6.0;
   api_->run({"autostart", on ? "on" : "off"});

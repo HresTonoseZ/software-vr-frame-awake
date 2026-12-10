@@ -80,6 +80,7 @@ class Panel {
   bool autostart_ = false;
   int saved_page_ = -1;
   double local_until_s_ = 0;
+  double autostart_tap_until_s_ = 0;
 
   std::function<void(Feedback)> feedback_;
   unsigned hovered_now_ = 0, hovered_last_ = 0;
