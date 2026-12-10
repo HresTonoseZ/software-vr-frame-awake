@@ -33,6 +33,16 @@ PYTHON="${AW_PYTHON:-python3}"
 command -v "$PYTHON" >/dev/null || die "нужен python3"
 
 steam_config_dirs() {
+  # Сначала каталоги из openvrpaths.vrpath (на Steam Frame это ~/.config/openvr/config),
+  # потом стандартные каталоги Steam.
+  local vrp; vrp="${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"
+  if [ -f "$vrp" ]; then
+    "$PYTHON" -c 'import json,sys
+try:
+    print("\n".join(json.load(open(sys.argv[1])).get("config") or []))
+except Exception:
+    pass' "$vrp"
+  fi
   printf '%s\n' "$HOME/.steam/steam/config" "$HOME/.local/share/Steam/config" "$HOME/.steam/root/config"
 }
 
