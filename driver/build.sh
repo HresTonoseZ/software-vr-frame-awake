@@ -15,5 +15,5 @@ out=always_worn/bin/linuxarm64
 mkdir -p "$out"
 "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra \
   -static-libstdc++ -static-libgcc -Wl,--no-undefined -Wl,-z,defs \
-  -I openvr/headers driver_always_worn.cpp -o "$out/driver_always_worn.so"
+  -isystem openvr/headers driver_always_worn.cpp -o "$out/driver_always_worn.so"
 echo "OK: $out/driver_always_worn.so"
