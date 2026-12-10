@@ -41,6 +41,7 @@ class Panel {
   // Widgets (as in FrameFX). Each returns true when clicked / changed.
   bool nav_item(const char* label, bool selected, float width);
   bool button(const char* label, bool primary, float width = 0, bool danger = false);
+  bool switch_row(const char* label, const char* desc, bool on);
   bool option_card(const char* title, const char* desc, bool selected, bool dim, float width, float height);
   void page_title(const char* title, const char* subtitle = nullptr);
   void section(const char* title);
@@ -57,6 +58,8 @@ class Panel {
 
   void set_enabled(bool on);
   void set_timeout(int minutes);
+  void set_autostart(bool on);
+  void save_ui();  // remembers the open page
   void start_update();
   void toast(const std::string& text, double seconds = 3.0);
   std::string status_line(int* level) const;  // level: 0 off, 1 ok, 2 warning
@@ -74,6 +77,8 @@ class Panel {
   // The user's choice, shown at once; replaced by the API's answer once it arrives.
   bool enabled_ = false;
   int timeout_min_ = 0;
+  bool autostart_ = false;
+  int saved_page_ = -1;
   double local_until_s_ = 0;
 
   std::function<void(Feedback)> feedback_;

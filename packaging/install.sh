@@ -60,8 +60,14 @@ fi
 rm -rf "$OLD"
 rm -f "$DESK/software-vr-always-worn.desktop" "$APPS/software-vr-always-worn.desktop"
 
-# FrameAwake works only while its window is open: until then SteamVR keeps its
-# own behaviour (this also puts back what the old version had changed).
-"$DEST/frameawake" release >/dev/null 2>&1 || true
+# With "Start with the headset" on, the service brings the settings back (it was
+# stopped with the window above). Otherwise FrameAwake works only while its
+# window is open, so SteamVR keeps its own behaviour until then.
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+if [ -e "$UNIT_DIR/steamvr.service.wants/frameawake-autostart.service" ]; then
+  "$DEST/frameawake" autostart on >/dev/null 2>&1 || true  # rewrites the unit for this version
+else
+  "$DEST/frameawake" release >/dev/null 2>&1 || true
+fi
 
 echo "FrameAwake installed: desktop shortcut and + menu, command: $BIN/frameawake"

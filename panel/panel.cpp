@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <fstream>
+
 #include <unistd.h>
 
 #include "core.h"
@@ -85,6 +87,19 @@ Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
   seen_gen_ = api_->generation();
   enabled_ = st_.enabled;
   timeout_min_ = st_.timeout_min;
+  autostart_ = st_.autostart;
+  // The page that was open last time.
+  std::ifstream f(fa::config_dir() + "/ui.json");
+  const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+  if (j.is_object()) page_ = std::clamp(j.value("page", 0), 0, page_count() - 1);
+  saved_page_ = page_;
+}
+
+void Panel::save_ui() {
+  if (page_ == saved_page_) return;
+  saved_page_ = page_;
+  fa::make_dirs(fa::config_dir());
+  std::ofstream(fa::config_dir() + "/ui.json") << nlohmann::json{{"page", page_}}.dump() << std::endl;
 }
 
 // ---------------------------------------------------------------- actions --
@@ -103,6 +118,13 @@ void Panel::set_timeout(int minutes) {
   api_->run({"set", "timeout", minutes > 0 ? std::to_string(minutes) : "never"});
   toast(minutes > 0 ? "Screens turn off " + timeout_text(minutes) + " after you take it off"
                     : "Screens never turn off");
+}
+
+void Panel::set_autostart(bool on) {
+  autostart_ = on;
+  local_until_s_ = now_s_ + 6.0;
+  api_->run({"autostart", on ? "on" : "off"});
+  toast(on ? "Starts with the headset and keeps your settings" : "Works only while this window is open");
 }
 
 // The updater closes this window, installs and opens it again.
@@ -127,6 +149,10 @@ std::string Panel::status_line(int* level) const {
   if (!enabled_) {
     *level = 0;
     return "Off";
+  }
+  if (!preview_ && !st_.active && !api_->busy()) {  // window closed and no autostart: nothing applied
+    *level = 2;
+    return "Applying...";
   }
   if ((!st_.in_sync && !preview_) || api_->busy()) {
     *level = 2;
@@ -176,6 +202,21 @@ bool Panel::button(const char* label, bool primary, float width, bool danger) {
                              : (hover ? kButtonHover : kButton);
   dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, 6);
   draw_text(dl, fonts_.bold, ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), IM_COL32_WHITE, label);
+  ImGui::PopID();
+  return clicked;
+}
+
+bool Panel::switch_row(const char* label, const char* desc, bool on) {
+  ImGui::PushID(label);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float w = ImGui::GetContentRegionAvail().x, h = 104.0f;
+  const bool clicked = interact(ImGui::InvisibleButton("##switch", ImVec2(w, h)));
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::IsItemHovered() ? kCardHover : kCard, 8);
+  draw_text(dl, fonts_.bold, ImVec2(p.x + 24, p.y + 18), kText, label);
+  draw_text(dl, fonts_.small, ImVec2(p.x + 24, p.y + 26 + fonts_.bold->FontSize), kDim, desc, w - 160);
+  toggle_switch(ImVec2(p.x + w - 24, p.y + h * 0.5f), on);
+  advance_to(p.x, p.y + h + 4);
   ImGui::PopID();
   return clicked;
 }
@@ -335,9 +376,16 @@ void Panel::page_home() {
   advance_to(start.x, start.y + ((i + cols - 1) / cols) * (ch + gap));
   if (picked >= 0) set_timeout(picked);
 
-  ImGui::Dummy(ImVec2(1, 12));
-  note("FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
-       "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
+  section("Startup");
+  if (switch_row("Start with the headset",
+                 "Your settings come back every time SteamVR starts and stay active with this window closed.",
+                 autostart_))
+    set_autostart(!autostart_);
+
+  ImGui::Dummy(ImVec2(1, 20));
+  note(autostart_ ? "A headset taken off keeps its screens lit: never leave the lenses facing the sun."
+                  : "FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
+                    "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
 }
 
 void Panel::page_developers() {
@@ -348,6 +396,7 @@ void Panel::page_developers() {
   command_row("frameawake set timeout 10", "Turn the screens off 10 minutes after taking the headset off (1-1440)");
   command_row("frameawake set timeout never", "Never turn the screens off");
   command_row("frameawake release · apply", "Put SteamVR back but keep the settings / apply them again");
+  command_row("frameawake autostart on · off", "Start with the headset: settings stay active while SteamVR runs");
   command_row("frameawake update [--install]", "Check GitHub for a newer build, or install it");
   ImGui::Dummy(ImVec2(1, 16));
   note("Path: ~/.local/bin/frameawake. Exit code 0 on success, 1 on error (see \"error\"), 2 on bad usage. "
@@ -443,6 +492,7 @@ void Panel::draw() {
   ImGui::PopStyleColor();
   ImGui::PopStyleVar(2);
 
+  if (!preview_) save_ui();
   if (hovered_now_ && hovered_now_ != hovered_last_) feedback(Feedback::Hover);
   hovered_last_ = hovered_now_;
 }
@@ -471,6 +521,7 @@ bool Panel::tick(double now_s) {
     if (st_.valid && now_s >= local_until_s_ && !api_->busy()) {
       enabled_ = st_.enabled;
       timeout_min_ = st_.timeout_min;
+      autostart_ = st_.autostart;
     }
   }
   if (!toast_.empty() && now_s >= toast_until_s_) {

@@ -14,6 +14,7 @@ pkill -TERM -x frameawake 2>/dev/null || true
 for _ in $(seq 1 50); do pgrep -x frameawake >/dev/null || break; sleep 0.1; done
 
 if [ -x "$DEST/frameawake" ]; then
+  "$DEST/frameawake" autostart off >/dev/null 2>&1 || true
   if ! "$DEST/frameawake" restore >/dev/null 2>&1; then
     echo "Could not put SteamVR's settings back; FrameAwake was not removed." >&2
     exit 1

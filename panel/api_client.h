@@ -20,6 +20,7 @@ struct UiStatus {
   bool in_sync = true;
   std::string settings_file;
   bool active = false;
+  bool autostart = false;
   std::string json;   // last answer, pretty-printed
   std::string error;  // last command's error, empty if it worked
 };

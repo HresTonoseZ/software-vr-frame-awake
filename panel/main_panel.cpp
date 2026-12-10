@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "api_client.h"
+#include "autostart.h"
 #include "core.h"
 #include "gl_context.h"
 #include "haptics.h"
@@ -243,7 +244,8 @@ int run_panel() {
 
   unlink(window_file().c_str());
   api.stop();
-  if (!panel.wants_quit()) api.run_now({"release"});  // uninstall restores by itself
+  // Uninstall restores by itself; with autostart the service keeps the settings.
+  if (!panel.wants_quit() && !autostart::lock_held("frameawake", "service.lock")) api.run_now({"release"});
   ImGui_ImplOpenGL3_Shutdown();
   ImGui::DestroyContext();
   win.close();

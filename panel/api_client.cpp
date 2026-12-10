@@ -76,7 +76,10 @@ void ApiClient::loop() {
     {
       std::unique_lock<std::mutex> l(mu_);
       cv_.wait_for(l, std::chrono::seconds(3), [this] { return stop_ || !queue_.empty(); });
-      if (stop_) return;
+      if (stop_) {  // finish the user's changes (not update checks), then quit
+        while (!queue_.empty() && queue_.front().at(0) == "update") queue_.pop_front();
+        if (queue_.empty()) return;
+      }
       if (!queue_.empty()) {
         args = queue_.front();
         queue_.pop_front();
@@ -128,6 +131,7 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     status_.off_after_s = j.value("screens_off_after_seconds", 5.0);
     status_.in_sync = j.value("in_sync", true);
     status_.active = j.value("active", false);
+    status_.autostart = j.value("autostart", false);
     status_.settings_file = j.value("settings_file", std::string());
     status_.json = j.dump(2);
   }

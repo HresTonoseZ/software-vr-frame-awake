@@ -8,11 +8,14 @@
 //   frameawake release                  put SteamVR back, keep the config (window closed)
 //   frameawake restore                  put SteamVR back and forget FrameAwake's state
 //   frameawake update [--install]       check GitHub for a newer build / install it
+//   frameawake autostart on|off         start with the headset (keeps the settings while SteamVR runs)
+//   frameawake service                  what autostart runs (until SteamVR stops)
 //   frameawake --snapshot out.png [page]
 //
 // Every API command prints one JSON object on stdout (see status_json) and
 // exits 0, or prints {"ok":false,"error":...} and exits 1 (2: bad usage).
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +25,7 @@
 #include <limits.h>
 #include <unistd.h>
 
+#include "autostart.h"
 #include "core.h"
 
 int run_panel();                                    // panel/main_panel.cpp
@@ -55,6 +59,8 @@ int usage() {
       "  frameawake release                   put SteamVR back, keep the settings\n"
       "  frameawake restore                   put SteamVR back and forget FrameAwake's state\n"
       "  frameawake update [--install]        check GitHub for a newer build, or install it\n"
+      "  frameawake autostart on|off          start with the headset: the settings stay active\n"
+      "                                       while SteamVR runs, also with the window closed\n"
       "  frameawake version\n"
       "\n"
       "Add --pretty for indented JSON. Exit code 0 on success, 1 on error, 2 on bad usage.\n",
@@ -110,6 +116,31 @@ int update(bool install, bool pretty) {
   return fail("cannot run bash", pretty);
 }
 
+// Runs while SteamVR runs (started by the autostart unit): applies the saved
+// settings and puts SteamVR back when it stops, unless the window is open.
+int service() {
+  if (!autostart::take_lock("frameawake", "service.lock")) return 0;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGTERM);
+  sigaddset(&set, SIGINT);
+  sigaddset(&set, SIGHUP);
+  sigprocmask(SIG_BLOCK, &set, nullptr);
+  {
+    auto be = fa::open_backend();
+    std::string err;
+    if (!fa::apply(fa::load_config(), *be, &err)) std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
+  }
+  int sig = 0;
+  sigwait(&set, &sig);
+  if (!autostart::lock_held("frameawake", "panel.lock")) {
+    auto be = fa::open_backend();
+    std::string err;
+    if (!fa::release(*be, &err)) std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -136,6 +167,20 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (cmd == "update") return update(install, pretty);
+  if (cmd == "service") return service();
+  if (cmd == "autostart") {
+    if (args.size() == 2 && (args[1] == "on" || args[1] == "off")) {
+      std::string err;
+      if (!autostart::set("frameawake", "FrameAwake: keep the headset awake while SteamVR runs",
+                          self_dir() + "/frameawake service", args[1] == "on", &err))
+        return fail(err, pretty);
+    } else if (args.size() != 1) {
+      return fail("usage: frameawake autostart [on|off]", pretty, 2);
+    }
+    auto be = fa::open_backend();
+    print_json(fa::status_json(fa::status(*be)), pretty);
+    return 0;
+  }
   if (cmd == "status") {
     auto be = fa::open_backend();
     print_json(fa::status_json(fa::status(*be)), pretty);

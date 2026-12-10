@@ -1,5 +1,7 @@
 #include "core.h"
 
+#include "autostart.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -335,6 +337,9 @@ nlohmann::json status_json(const Status& s) {
   j["timeout_minutes"] = s.cfg.timeout_min;  // 0 = never
   j["never"] = s.cfg.timeout_min == 0;
   j["active"] = s.active;
+  j["autostart"] = autostart::enabled("frameawake");
+  j["window_open"] = autostart::lock_held("frameawake", "panel.lock");
+  j["service_running"] = autostart::lock_held("frameawake", "service.lock");
   j["steamvr_running"] = s.steamvr_running;
   j["screens_off_after_seconds"] = s.timeout_s;
   j["pause_on_standby"] = s.pause;

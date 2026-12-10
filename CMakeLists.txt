@@ -36,6 +36,7 @@ FetchContent_MakeAvailable(json openvr)
 # ---------------------------------------------------------------- core --
 add_library(frameawake_core STATIC
   src/core.cpp
+  src/autostart.cpp
   src/live_backend.cpp
   src/openvr_loader.cpp)
 target_include_directories(frameawake_core PUBLIC src ${openvr_SOURCE_DIR}/headers)
