@@ -10,6 +10,10 @@ APPS="$HOME/.local/share/applications"
 DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/frameawake"
 
+# Close a running window first (it puts SteamVR back as it closes).
+pkill -TERM -x frameawake 2>/dev/null || true
+for _ in $(seq 1 50); do pgrep -x frameawake >/dev/null || break; sleep 0.1; done
+
 mkdir -p "$DEST" "$BIN" "$APPS" "$DESK"
 install -m 755 "$SRC/frameawake" "$DEST/frameawake.new" && mv -f "$DEST/frameawake.new" "$DEST/frameawake"
 install -m 644 "$SRC/icon.png" "$DEST/icon.png"
