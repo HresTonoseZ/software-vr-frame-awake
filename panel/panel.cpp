@@ -124,7 +124,7 @@ void Panel::set_autostart(bool on) {
   autostart_ = on;
   local_until_s_ = now_s_ + 6.0;
   api_->run({"autostart", on ? "on" : "off"});
-  toast(on ? "Starts with the headset and keeps your settings" : "Works only while this window is open");
+  toast(on ? "Opens with the headset, with your settings" : "Opens only when you start it");
 }
 
 // The updater closes this window, installs and opens it again.
@@ -361,6 +361,10 @@ void Panel::draw_sidebar(float width, float height) {
 
 void Panel::page_home() {
   page_title("Home", "The headset stays awake when you take it off or when the presence sensor gets it wrong.");
+  if (switch_row("Start with the headset",
+                 "Opens this window with your settings every time the headset starts. Closing it turns it off.",
+                 autostart_))
+    set_autostart(!autostart_);
 
   section("Turn the screens off after");
   const float avail = ImGui::GetContentRegionAvail().x;
@@ -376,16 +380,9 @@ void Panel::page_home() {
   advance_to(start.x, start.y + ((i + cols - 1) / cols) * (ch + gap));
   if (picked >= 0) set_timeout(picked);
 
-  section("Startup");
-  if (switch_row("Start with the headset",
-                 "Opens this window with your settings every time the headset starts. Settings stay active even after you close it.",
-                 autostart_))
-    set_autostart(!autostart_);
-
   ImGui::Dummy(ImVec2(1, 20));
-  note(autostart_ ? "A headset taken off keeps its screens lit: never leave the lenses facing the sun."
-                  : "FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
-                    "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
+  note("FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
+       "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
 }
 
 void Panel::page_developers() {

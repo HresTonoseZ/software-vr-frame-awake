@@ -244,8 +244,12 @@ int run_panel() {
 
   unlink(window_file().c_str());
   api.stop();
-  // Uninstall restores by itself; with autostart the service keeps the settings.
-  if (!panel.wants_quit() && !autostart::lock_held("frameawake", "service.lock")) api.run_now({"release"});
+  // Closing the window turns FrameAwake off until the next start (autostart only
+  // opens the window). Uninstall restores by itself.
+  if (!panel.wants_quit()) {
+    autostart::stop_service("frameawake");
+    api.run_now({"release"});
+  }
   ImGui_ImplOpenGL3_Shutdown();
   ImGui::DestroyContext();
   win.close();

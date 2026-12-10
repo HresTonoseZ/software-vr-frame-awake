@@ -70,7 +70,8 @@ FrameAwake sets that timeout to your choice and the pause to `false`. It changes
 `IVRSettings` and keeps the original values in `~/.config/frameawake/original.json` so it can put them back.
 
 FrameAwake works while its window is open. **Start with the headset** adds a systemd user service that is bound to
-`steamvr.service`. It opens the window when the headset starts and keeps the settings active whenever SteamVR runs, even with the window closed.
+`steamvr.service`: it opens the window with your settings when the headset starts. Closing the window turns
+FrameAwake off until the next start.
 
 ## Repository
 
