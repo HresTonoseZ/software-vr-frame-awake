@@ -117,7 +117,8 @@ int update(bool install, bool pretty) {
 }
 
 // Runs while SteamVR runs (started by the autostart unit): applies the saved
-// settings and puts SteamVR back when it stops, unless the window is open.
+// settings, opens the window on the headset, and puts SteamVR back when it
+// stops, unless the window is still open.
 int service() {
   if (!autostart::take_lock("frameawake", "service.lock")) return 0;
   sigset_t set;
@@ -131,6 +132,7 @@ int service() {
     std::string err;
     if (!fa::apply(fa::load_config(), *be, &err)) std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
   }
+  autostart::open_window("frameawake", self_dir() + "/frameawake");
   int sig = 0;
   sigwait(&set, &sig);
   if (!autostart::lock_held("frameawake", "panel.lock")) {

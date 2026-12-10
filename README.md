@@ -13,7 +13,7 @@ The Steam Frame turns its screens off about 5 seconds after you take it off, or 
 wrong. FrameAwake lets you choose how long the screens stay on: from 1 minute to 2 hours, or always.
 
 - A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
-- **Start with the headset**: your settings come back every time SteamVR starts.
+- **Start with the headset**: the window opens with your settings every time the headset starts.
 - All settings are remembered between restarts.
 - A JSON API, so other apps and scripts can control FrameAwake.
 - Update and uninstall from the window. SteamVR's own settings come back exactly as they were.
@@ -70,7 +70,7 @@ FrameAwake sets that timeout to your choice and the pause to `false`. It changes
 `IVRSettings` and keeps the original values in `~/.config/frameawake/original.json` so it can put them back.
 
 FrameAwake works while its window is open. **Start with the headset** adds a systemd user service that is bound to
-`steamvr.service`, so the settings stay active whenever SteamVR runs, even with the window closed.
+`steamvr.service`. It opens the window when the headset starts and keeps the settings active whenever SteamVR runs, even with the window closed.
 
 ## Repository
 
