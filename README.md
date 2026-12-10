@@ -1,71 +1,82 @@
-# software-vr-always-worn
+# FrameAwake
 
-Консольная утилита для **Steam Frame** (SteamOS, режим рабочего стола): шлем ведёт себя так, будто он всегда надет.
-Когда его снимают или датчик присутствия срабатывает ложно, экран не гаснет и картинка не ставится на паузу.
+Steam Frame остаётся включённым, когда его снимают: экраны не гаснут через 5 секунд, а картинка не ставится на паузу.
+Можно выбрать, через сколько минут после снятия гасить экраны, или не гасить никогда.
 
-Проверено на Steam Frame (декабрь 2026): со снятым шлемом экран больше не гаснет.
+- окно в стиле Steam Frame и FrameFX: крупные элементы, вибрация контроллеров, работает как панель из меню «+»;
+- включается и выключается одним переключателем, без перезапуска SteamVR и без удаления;
+- API для других программ: команды `frameawake ...` с ответом в JSON;
+- при выключении и удалении настройки SteamVR возвращаются точно такими, какими были.
 
-## Что меняется
+## Как это работает
 
-В `~/.config/openvr/config/steamvr.vrsettings` (путь утилита берёт из `~/.config/openvr/openvrpaths.vrpath`):
+SteamVR гасит экраны через `power.turnOffScreensTimeout` секунд после того, как датчик присутствия сообщил «шлем снят»
+(по умолчанию 5), и ставит картинку на паузу (`power.pauseCompositorOnStandby`). FrameAwake меняет эти два ключа:
 
-| Ключ | По умолчанию | С фиксом |
+| Ключ | SteamVR | FrameAwake |
 |---|---|---|
-| `power.turnOffScreensTimeout` | `5.0` с | `86400` с (сутки) |
+| `power.turnOffScreensTimeout` | `5` с | выбранное время (1–1440 мин) или «никогда» (1 год) |
 | `power.pauseCompositorOnStandby` | `true` | `false` |
 
-SteamVR уходит в standby через `turnOffScreensTimeout` секунд после того, как датчик сообщил «шлем снят».
+Пока SteamVR запущен, ключи меняются сразу через `IVRSettings` (из `libopenvr_api.so` самого SteamVR), и SteamVR сам
+сохраняет их в `~/.config/openvr/config/steamvr.vrsettings`. Если SteamVR не запущен, FrameAwake правит этот файл,
+и SteamVR прочитает его при запуске. Исходные значения хранятся в `~/.config/frameawake/original.json`,
+пока FrameAwake включён.
 
-Исходные значения (или то, что ключа не было) сохраняются в `~/.local/share/software-vr-always-worn/state.json`.
-Откат возвращает ключи точно как были и удаляет `state.json`.
-Перед правкой SteamVR останавливается (иначе он перезапишет файл при выходе), а потом запускается снова.
+Пробовали и отказались: свой драйвер SteamVR, пишущий `/proximity = true` во вход шлема (запись проходит, но standby
+не отменяет), и ключ `proximity` в конфиге устройства (драйвер `cv` берёт его из кода, а не из файла).
+Подробности в истории git.
 
-## Меню
+## API
 
-| Запуск | Пункты |
-|---|---|
-| Фикс не применён | 1) применить · 2) диагностика · 3) удалить утилиту |
-| Фикс применён | 1) вернуть всё как было · 2) диагностика · 3) удалить утилиту |
+```bash
+frameawake status                      # текущее состояние
+frameawake enable | disable | toggle   # включить / выключить / переключить
+frameawake set timeout 10              # гасить экраны через 10 минут после снятия (1-1440)
+frameawake set timeout never           # никогда не гасить
+frameawake apply                       # применить сохранённые настройки заново
+frameawake restore                     # вернуть SteamVR как было и забыть состояние FrameAwake
+frameawake version
+```
 
-«Удалить» сначала возвращает настройки, потом удаляет утилиту и ярлыки.
+Команда лежит в `~/.local/bin/frameawake`. Каждая печатает один JSON-объект (`--pretty` для отступов):
+
+```json
+{"ok":true,"name":"FrameAwake","version":"1.0.0","enabled":true,"timeout_minutes":0,"never":true,
+ "steamvr_running":true,"screens_off_after_seconds":31536000.0,"pause_on_standby":false,"in_sync":true,
+ "settings_file":"/home/steamos/.config/openvr/config/steamvr.vrsettings"}
+```
+
+- `timeout_minutes`: 0 = никогда; `screens_off_after_seconds` и `pause_on_standby`: что SteamVR использует сейчас.
+- `in_sync`: SteamVR совпадает с выбранным в FrameAwake.
+- Ошибка: `{"ok":false,"error":"..."}`, код выхода 1; неверные аргументы: код 2.
+
+Окно само работает через этот API, поэтому изменения из других программ сразу видны в нём.
 
 ## Установка на шлем
 
-В Konsole на Steam Frame (режим рабочего стола):
+Пакет собирается в GitHub Actions и лежит в ветке `builds`. С ПК по SSH:
 
 ```bash
-git clone https://github.com/HresTonoseZ/software-vr-always-worn.git ~/software-vr-always-worn
-~/software-vr-always-worn/install.sh
+gh run download -n frameawake-aarch64        # или git fetch origin builds
+scp frameawake-aarch64.tar.gz steamos@frame:/tmp/
+ssh steamos@frame 'tar -xzf /tmp/frameawake-aarch64.tar.gz -C /tmp && /tmp/frameawake/install.sh'
 ```
 
-Или с ПК по SSH, без входа в GitHub на шлеме:
+Установщик кладёт программу в `~/.local/share/frameawake`, ярлык на рабочий стол и в меню,
+команду в `~/.local/bin`. Настройки старой версии (`software-vr-always-worn`) переносятся, а сама она удаляется.
+
+Удаление: в окне «О программе» → «Удалить FrameAwake», или `~/.local/share/frameawake/uninstall.sh`.
+
+## Сборка
 
 ```bash
-git archive --format=tar HEAD | ssh steamos@frame 'mkdir -p ~/software-vr-always-worn && tar -x -C ~/software-vr-always-worn && ~/software-vr-always-worn/install.sh'
+TOOLCHAIN=cmake/aarch64-linux-gnu.cmake bash packaging/package.sh   # Debian x86 + crossbuild-essential-arm64
 ```
 
-На рабочем столе появится ярлык **Steam Frame: Always Worn**.
+Снимок окна без дисплея (на шлеме): `frameawake --snapshot out.png [страница]`.
 
-## Команды без меню
+## Осторожно
 
-```bash
-always-worn.sh apply      # применить
-always-worn.sh revert     # вернуть
-always-worn.sh diagnose   # настройки и последние события standby из лога vrserver
-always-worn.sh uninstall  # вернуть и удалить утилиту
-```
-
-## Что пробовали и почему не подошло
-
-- **Свой драйвер SteamVR, который пишет `/proximity = true` во вход шлема** (идея из [Frametop](https://github.com/Frametop/frametop), `pointer/driver/worn.h`).
-  На SteamVR этого шлема запись проходила без ошибок каждые 3 секунды, но standby она не отменяла и не будила шлем.
-  Удалено из проекта, код остался в истории git.
-- **Ключ `proximity` в конфиге устройства** (`~/.config/openvr/config/cv/<serial>/config.json`).
-  Родной драйвер `cv` содержит флаг `proximityEnable`, но берёт его из кода для модели «Steam Frame», а не из этого файла.
-- `steamvr.proxThresholdMode` из стандартных настроек, судя по названию, это чувствительность датчика (ползунок в SteamOS 0.4.4+), а не выключатель.
-
-## Риски и ограничения
-
-- Снятый шлем светит экранами. **Не оставляйте его линзами к солнцу:** свет через линзы прожигает дисплеи. Батарея садится быстрее.
-- Steam отдельно усыпляет шлем через час без ввода. Это не меняется.
-- Обновление SteamVR может поменять ключи настроек.
+Снятый шлем светит экранами: не оставляйте его линзами к солнцу, свет через линзы прожигает дисплеи.
+Батарея садится быстрее. Через час без ввода Steam усыпляет шлем сам, это FrameAwake не меняет.

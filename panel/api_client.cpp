@@ -1,0 +1,105 @@
+#include "api_client.h"
+
+#include <chrono>
+#include <cstdio>
+
+#include <nlohmann/json.hpp>
+
+namespace {
+
+// Arguments come from the window's own fixed strings, never from user text;
+// quote them anyway.
+std::string shell_quote(const std::string& s) {
+  std::string out = "'";
+  for (char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
+}
+
+}  // namespace
+
+ApiClient::ApiClient(std::string exe) : exe_(std::move(exe)) {}
+
+ApiClient::~ApiClient() {
+  {
+    std::lock_guard<std::mutex> l(mu_);
+    stop_ = true;
+  }
+  cv_.notify_all();
+  if (thread_.joinable()) thread_.join();
+}
+
+void ApiClient::start() {
+  if (!thread_.joinable()) thread_ = std::thread([this] { loop(); });
+}
+
+void ApiClient::run(const std::vector<std::string>& args) {
+  {
+    std::lock_guard<std::mutex> l(mu_);
+    queue_.push_back(args);
+  }
+  cv_.notify_all();
+}
+
+void ApiClient::refresh_now() { exec({"status"}); }
+
+UiStatus ApiClient::status() {
+  std::lock_guard<std::mutex> l(mu_);
+  return status_;
+}
+
+bool ApiClient::busy() {
+  std::lock_guard<std::mutex> l(mu_);
+  return running_cmd_ || !queue_.empty();
+}
+
+void ApiClient::loop() {
+  for (;;) {
+    std::vector<std::string> args;
+    {
+      std::unique_lock<std::mutex> l(mu_);
+      cv_.wait_for(l, std::chrono::seconds(3), [this] { return stop_ || !queue_.empty(); });
+      if (stop_) return;
+      if (!queue_.empty()) {
+        args = queue_.front();
+        queue_.pop_front();
+        running_cmd_ = true;
+      } else {
+        args = {"status"};
+      }
+    }
+    exec(args);
+    std::lock_guard<std::mutex> l(mu_);
+    running_cmd_ = false;
+  }
+}
+
+void ApiClient::exec(const std::vector<std::string>& args) {
+  std::string cmd = shell_quote(exe_);
+  for (const std::string& a : args) cmd += " " + shell_quote(a);
+  cmd += " 2>/dev/null";
+  std::string out;
+  if (FILE* p = popen(cmd.c_str(), "r")) {
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), p)) > 0) out.append(buf, n);
+    pclose(p);
+  }
+  const nlohmann::json j = nlohmann::json::parse(out, nullptr, false);
+  std::lock_guard<std::mutex> l(mu_);
+  if (j.is_discarded() || !j.is_object()) {
+    status_.error = "frameawake did not answer";
+  } else if (!j.value("ok", false)) {
+    status_.error = j.value("error", std::string("error"));
+  } else {
+    status_.valid = true;
+    status_.error.clear();
+    status_.enabled = j.value("enabled", false);
+    status_.timeout_min = j.value("timeout_minutes", 0);
+    status_.steamvr = j.value("steamvr_running", false);
+    status_.off_after_s = j.value("screens_off_after_seconds", 5.0);
+    status_.in_sync = j.value("in_sync", true);
+    status_.settings_file = j.value("settings_file", std::string());
+    status_.json = j.dump(2);
+  }
+  gen_.fetch_add(1);
+}

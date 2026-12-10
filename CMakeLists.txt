@@ -1,0 +1,82 @@
+cmake_minimum_required(VERSION 3.22)
+project(frameawake VERSION 1.0.0 LANGUAGES C CXX)
+
+option(FRAMEAWAKE_BUILD_PANEL "Build the window" ON)
+option(FRAMEAWAKE_BUILD_TESTS "Build unit tests for the core" ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
+
+include(FetchContent)
+set(FETCHCONTENT_QUIET OFF)
+
+FetchContent_Declare(json
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+# OpenVR headers only; the runtime library comes from the installed SteamVR and
+# is loaded at runtime (src/openvr_loader.cpp).
+FetchContent_Declare(openvr
+  GIT_REPOSITORY https://github.com/ValveSoftware/openvr.git
+  GIT_TAG v2.5.1
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR headers-only)
+FetchContent_MakeAvailable(json openvr)
+
+# ---------------------------------------------------------------- core --
+add_library(frameawake_core STATIC
+  src/core.cpp
+  src/live_backend.cpp
+  src/openvr_loader.cpp)
+target_include_directories(frameawake_core PUBLIC src ${openvr_SOURCE_DIR}/headers)
+target_link_libraries(frameawake_core PUBLIC nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+
+# -------------------------------------------------------------- binary --
+if(FRAMEAWAKE_BUILD_PANEL)
+  FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.5
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(imgui)
+
+  find_package(X11 REQUIRED)
+  find_package(Threads REQUIRED)
+  find_library(EGL_LIB EGL REQUIRED)
+  find_library(GLES_LIB GLESv2 REQUIRED)
+
+  add_executable(frameawake
+    src/main.cpp
+    panel/main_panel.cpp
+    panel/panel.cpp
+    panel/api_client.cpp
+    panel/x11_window.cpp
+    panel/gl_context.cpp
+    panel/png_write.cpp
+    panel/haptics.cpp
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+  target_include_directories(frameawake PRIVATE panel ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${X11_INCLUDE_DIR})
+  # EGL_NO_X11: keep Xlib's macros out of every file that includes EGL.
+  target_compile_definitions(frameawake PRIVATE IMGUI_IMPL_OPENGL_ES3 EGL_NO_X11)
+  target_link_libraries(frameawake PRIVATE frameawake_core ${X11_LIBRARIES} ${EGL_LIB} ${GLES_LIB} Threads::Threads)
+  target_link_options(frameawake PRIVATE -static-libstdc++ -static-libgcc)
+
+  install(TARGETS frameawake RUNTIME DESTINATION .)
+  install(FILES packaging/icon.png DESTINATION .)
+endif()
+install(PROGRAMS packaging/install.sh packaging/uninstall.sh DESTINATION .)
+
+# --------------------------------------------------------------- tests --
+if(FRAMEAWAKE_BUILD_TESTS)
+  enable_testing()
+  add_executable(frameawake_tests tests/test_core.cpp)
+  target_link_libraries(frameawake_tests PRIVATE frameawake_core)
+  add_test(NAME core COMMAND frameawake_tests)
+endif()
