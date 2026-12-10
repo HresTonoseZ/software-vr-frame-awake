@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
 # software-vr-always-worn
-# Steam Frame: шлем всегда «думает», что он надет.
-#  - основной способ: драйвер SteamVR always_worn держит вход шлема /proximity = true;
-#  - запасной способ: настройки SteamVR (экран не гаснет, нет паузы в standby).
+# Steam Frame: шлем не гасит экран и не ставит картинку на паузу, когда его снимают
+# (датчик присутствия больше не усыпляет шлем).
 # Повторный запуск предлагает вернуть всё как было. Есть пункт удаления утилиты.
 
 set -euo pipefail
 
 APP="software-vr-always-worn"
 APP_DIR="$HOME/.local/share/$APP"
-STATE="$APP_DIR/state.json"          # запасной способ: исходные значения настроек
-DRIVER_STATE="$APP_DIR/driver.state" # основной способ: путь зарегистрированного драйвера
-DRIVER_DIR="$APP_DIR/always_worn"    # активная копия драйвера
+STATE="$APP_DIR/state.json"   # исходные значения настроек
 DESKTOP_FILE_NAME="$APP.desktop"
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
-# Запасной способ: какие ключи меняем (секция.ключ = значение JSON).
+# Какие ключи steamvr.vrsettings меняем (секция.ключ = значение JSON).
+# По умолчанию SteamVR гасит экран через 5 с после того, как датчик сказал «снят».
 OVERRIDES='{
   "power.turnOffScreensTimeout": 86400,
   "power.pauseCompositorOnStandby": false
@@ -32,10 +29,12 @@ pause_exit() {
 PYTHON="${AW_PYTHON:-python3}"
 command -v "$PYTHON" >/dev/null || die "нужен python3"
 
+openvrpaths_file() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"; }
+
 steam_config_dirs() {
   # Сначала каталоги из openvrpaths.vrpath (на Steam Frame это ~/.config/openvr/config),
   # потом стандартные каталоги Steam.
-  local vrp; vrp="${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"
+  local vrp; vrp="$(openvrpaths_file)"
   if [ -f "$vrp" ]; then
     "$PYTHON" -c 'import json,sys
 try:
@@ -48,26 +47,12 @@ except Exception:
 
 find_vrsettings() {
   local c
-  while read -r c; do
+  while IFS= read -r c; do c="${c%$'\r'}"
     if [ -f "$c/steamvr.vrsettings" ]; then readlink -f "$c/steamvr.vrsettings"; return 0; fi
   done < <(steam_config_dirs)
-  while read -r c; do
+  while IFS= read -r c; do c="${c%$'\r'}"
     if [ -d "$c" ]; then echo "$(readlink -f "$c")/steamvr.vrsettings"; return 0; fi
   done < <(steam_config_dirs)
-  return 1
-}
-
-openvrpaths_file() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"; }
-
-find_vrpathreg() {
-  local c
-  for c in \
-    /opt/steamvr/bin/linuxarm64/vrpathreg \
-    "$HOME/.steam/steam/steamapps/common/SteamVR/bin/linuxarm64/vrpathreg" \
-    "$HOME/.local/share/Steam/steamapps/common/SteamVR/bin/linuxarm64/vrpathreg" \
-    "$HOME/.steam/steam/steamapps/common/SteamVR/bin/linux64/vrpathreg"; do
-    if [ -x "$c" ]; then echo "$c"; return 0; fi
-  done
   return 1
 }
 
@@ -76,30 +61,33 @@ steamvr_running() { pgrep -x vrserver >/dev/null 2>&1 || pgrep -x vrcompositor >
 STEAMVR_WAS_STOPPED=0
 stop_steamvr() {
   steamvr_running || return 0
-  say "SteamVR запущен: его нужно перезапустить, чтобы изменения вступили в силу."
+  say "SteamVR запущен: он перезапишет настройки при выходе, поэтому его нужно остановить."
   read -rp "Остановить SteamVR сейчас? [Y/n] " a || a=n
   case "${a:-y}" in
     [nN]*) die "отменено: остановите SteamVR и запустите утилиту снова" ;;
   esac
-  if systemctl --user list-unit-files steamvr.service >/dev/null 2>&1 \
-     && systemctl --user stop steamvr.service 2>/dev/null; then :; else
+  systemctl --user stop steamvr.service >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do steamvr_running || break; sleep 0.5; done
+  if steamvr_running; then
     pkill -x vrmonitor 2>/dev/null || true
     pkill -x vrserver 2>/dev/null || true
+    for _ in $(seq 1 20); do steamvr_running || break; sleep 0.5; done
   fi
-  for _ in $(seq 1 20); do steamvr_running || break; sleep 0.5; done
   steamvr_running && die "SteamVR не остановился"
   STEAMVR_WAS_STOPPED=1
 }
 
 start_steamvr() {
   [ "$STEAMVR_WAS_STOPPED" = 1 ] || return 0
-  if systemctl --user list-unit-files steamvr.service >/dev/null 2>&1; then
-    systemctl --user start steamvr.service 2>/dev/null && { say "SteamVR запущен снова."; return 0; }
+  steamvr_running && { say "SteamVR запущен снова."; return 0; }
+  if systemctl --user start steamvr.service >/dev/null 2>&1; then
+    say "SteamVR запущен снова."
+  else
+    say "Запустите SteamVR вручную."
   fi
-  say "Запустите SteamVR вручную."
 }
 
-# python-помощник
+# python-помощник: apply / revert / show
 py() {
   "$PYTHON" - "$@" <<'PY'
 import json, os, sys, tempfile, re, glob
@@ -162,35 +150,13 @@ elif mode == "revert":
     else:
         save(path, cfg)
 
-# Регистрация драйвера прямо в openvrpaths.vrpath (если vrpathreg не найден).
-elif mode in ("vrpath-add", "vrpath-remove"):
-    path, drv = args
-    cfg = load(path)
-    if mode == "vrpath-add" and not cfg:
-        sys.exit("нет " + path + ": запустите SteamVR хотя бы раз")
-    lst = [d for d in (cfg.get("external_drivers") or []) if os.path.normpath(d) != os.path.normpath(drv)]
-    if mode == "vrpath-add":
-        lst.append(drv)
-    if lst:
-        cfg["external_drivers"] = lst
-    else:
-        cfg.pop("external_drivers", None)
-    if cfg:
-        save(path, cfg)
-
-elif mode == "vrpath-has":
-    path, drv = args
-    lst = load(path).get("external_drivers") or []
-    sys.exit(0 if any(os.path.normpath(d) == os.path.normpath(drv) for d in lst) else 1)
-
 elif mode == "show":
-    path, vrpath, home = args
+    path, home = args
     print(f"Настройки SteamVR: {path}")
     cfg = load(path)
     print("Секция power:")
     print(json.dumps(cfg.get("power", {}), indent=2, ensure_ascii=False))
-    print("Секция driver_always_worn:", json.dumps(cfg.get("driver_always_worn", {}), ensure_ascii=False))
-    pat = re.compile(r"presen|proxim|worn|standby|sleep", re.I)
+    pat = re.compile(r"presen|prox|worn|standby|sleep", re.I)
     hits = []
     def walk(o, pre=""):
         if isinstance(o, dict):
@@ -201,121 +167,55 @@ elif mode == "show":
     walk(cfg)
     print("Ключи про датчик присутствия/сон:")
     print("\n".join(hits) if hits else "  (не найдено)")
-    print(f"Внешние драйверы ({vrpath}):")
-    for d in load(vrpath).get("external_drivers") or []:
-        print("  " + d)
     logs = []
-    for pat_ in ("/.steam/steam/logs/vrserver*.txt", "/.local/share/Steam/logs/vrserver*.txt"):
-        logs += glob.glob(home + pat_)
+    for p_ in ("/.steam/steam/logs/vrserver.txt", "/.local/share/Steam/logs/vrserver.txt"):
+        logs += glob.glob(home + p_)
     lines = []
     for lp in sorted(set(os.path.realpath(l) for l in logs)):
         try:
             with open(lp, encoding="utf-8", errors="replace") as f:
-                lines += [l.rstrip() for l in f if "always_worn" in l]
+                lines += [l.rstrip() for l in f
+                          if re.search(r"entering standby|leaving standby|Set displays (on|off)", l)]
         except OSError:
             pass
-    print("Лог vrserver (always_worn):")
-    print("\n".join("  " + l for l in lines[-15:]) if lines else "  (нет строк: драйвер ещё не загружался)")
+    print("Последние события standby (лог vrserver):")
+    print("\n".join("  " + l for l in lines[-8:]) if lines else "  (нет)")
 PY
 }
 
-settings_applied() { [ -f "$STATE" ]; }
-driver_applied()   { [ -f "$DRIVER_STATE" ]; }
-anything_applied() { settings_applied || driver_applied; }
+is_fixed() { [ -f "$STATE" ]; }
 
-driver_pkg() {
-  local c
-  for c in "$SCRIPT_DIR/driver/always_worn" "$APP_DIR/pkg/always_worn"; do
-    if [ -f "$c/driver.vrdrivermanifest" ] && [ -f "$c/bin/linuxarm64/driver_always_worn.so" ]; then
-      echo "$c"; return 0
-    fi
-  done
-  return 1
-}
-
-# vrpathreg иногда пытается открыть vrmonitor:// — подменяем xdg-open заглушкой.
-run_vrpathreg() {
-  local reg="$1"; shift
-  local stub; stub="$(mktemp -d)"
-  printf '#!/bin/sh\nexit 0\n' > "$stub/xdg-open"; chmod +x "$stub/xdg-open"
-  local rc=0
-  XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" \
-  LD_LIBRARY_PATH="$(dirname "$reg")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  PATH="$stub:$PATH" "$reg" "$@" >/dev/null 2>&1 || rc=$?
-  rm -rf "$stub"
-  return $rc
-}
-
-register_driver() {
-  local reg vrp; vrp="$(openvrpaths_file)"
-  if reg="$(find_vrpathreg)"; then run_vrpathreg "$reg" adddriver "$DRIVER_DIR" || true; fi
-  py vrpath-has "$vrp" "$DRIVER_DIR" || py vrpath-add "$vrp" "$DRIVER_DIR"
-  py vrpath-has "$vrp" "$DRIVER_DIR"
-}
-
-unregister_driver() {
-  local reg vrp; vrp="$(openvrpaths_file)"
-  if reg="$(find_vrpathreg)"; then run_vrpathreg "$reg" removedriver "$DRIVER_DIR" || true; fi
-  if py vrpath-has "$vrp" "$DRIVER_DIR"; then py vrpath-remove "$vrp" "$DRIVER_DIR"; fi
-}
-
-do_apply_driver() {
-  local pkg; pkg="$(driver_pkg)" || die "не найден собранный драйвер (driver/always_worn/bin/linuxarm64/driver_always_worn.so)"
-  stop_steamvr
-  if [ "$(readlink -f "$pkg")" != "$(readlink -f "$DRIVER_DIR" 2>/dev/null || true)" ]; then
-    rm -rf "$DRIVER_DIR"; mkdir -p "$APP_DIR"; cp -r "$pkg" "$DRIVER_DIR"
-  fi
-  if ! register_driver; then
-    rm -rf "$DRIVER_DIR"; rmdir "$APP_DIR" 2>/dev/null || true
-    die "не удалось зарегистрировать драйвер в SteamVR"
-  fi
-  echo "$DRIVER_DIR" > "$DRIVER_STATE"
-  say "Готово: драйвер always_worn подключён. SteamVR будет всегда считать шлем надетым."
-  start_steamvr
-}
-
-do_apply_settings() {
-  local f; f="$(find_vrsettings)" || die "не найден каталог конфигов Steam (~/.steam/steam/config)"
+do_apply() {
+  local f; f="$(find_vrsettings)" || die "не найден каталог настроек SteamVR"
   stop_steamvr
   AW_OVERRIDES="$OVERRIDES" py apply "$f" "$STATE"
-  say "Готово: экран не гаснет и SteamVR не ставит паузу, когда шлем снимают."
+  say "Готово: шлем больше не гасит экран и не ставит паузу, когда его снимают."
   say "Изменён: $f (исходные значения сохранены)."
   start_steamvr
 }
 
 do_revert() {
-  anything_applied || { say "Ничего не применено, возвращать нечего."; return 0; }
+  is_fixed || { say "Фикс не применён, возвращать нечего."; return 0; }
+  local f; f="$(find_vrsettings || true)"
   stop_steamvr
-  if driver_applied; then
-    unregister_driver
-    rm -rf "$DRIVER_DIR" "$DRIVER_STATE"
-    say "Драйвер always_worn отключён и удалён."
-  fi
-  if settings_applied; then
-    local f; f="$(find_vrsettings || true)"
-    py revert "${f:-none}" "$STATE"
-    rm -f "$STATE"
-    say "Настройки SteamVR возвращены к исходным."
-  fi
+  py revert "${f:-none}" "$STATE"
+  rm -f "$STATE"
   rmdir "$APP_DIR" 2>/dev/null || true
-  say "Готово: всё как было."
+  say "Готово: настройки SteamVR возвращены к исходным."
   start_steamvr
 }
 
 do_diagnose() {
   local f; f="$(find_vrsettings || echo none)"
-  py show "$f" "$(openvrpaths_file)" "$HOME"
-  say "vrpathreg: $(find_vrpathreg || echo 'не найден')"
-  say "Пакет драйвера: $(driver_pkg || echo 'не найден')"
+  py show "$f" "$HOME"
   if steamvr_running; then say "SteamVR: запущен"; else say "SteamVR: не запущен"; fi
-  if driver_applied; then say "Драйвер: подключён"; else say "Драйвер: не подключён"; fi
-  if settings_applied; then say "Запасной способ: применён"; else say "Запасной способ: не применён"; fi
+  if is_fixed; then say "Фикс: применён"; else say "Фикс: не применён"; fi
 }
 
 do_uninstall() {
-  read -rp "Удалить утилиту со шлема (всё будет возвращено как было)? [y/N] " a || a=n
+  read -rp "Удалить утилиту со шлема (настройки будут возвращены)? [y/N] " a || a=n
   case "$a" in [yY]*) ;; *) say "Отменено."; return 0 ;; esac
-  anything_applied && do_revert
+  is_fixed && do_revert
   local desk; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
   rm -f "$desk/$DESKTOP_FILE_NAME" "$HOME/.local/share/applications/$DESKTOP_FILE_NAME"
   rm -rf "$APP_DIR"
@@ -324,35 +224,32 @@ do_uninstall() {
 
 main() {
   case "${1:-}" in
-    apply|apply-driver) do_apply_driver; exit 0 ;;
-    apply-settings)     do_apply_settings; exit 0 ;;
-    revert)             do_revert; exit 0 ;;
-    diagnose)           do_diagnose; exit 0 ;;
-    uninstall)          do_uninstall; exit 0 ;;
+    apply)     do_apply; exit 0 ;;
+    revert)    do_revert; exit 0 ;;
+    diagnose)  do_diagnose; exit 0 ;;
+    uninstall) do_uninstall; exit 0 ;;
     "") ;;
-    *) say "Использование: $0 [apply|apply-settings|revert|diagnose|uninstall]"; exit 2 ;;
+    *) say "Использование: $0 [apply|revert|diagnose|uninstall]"; exit 2 ;;
   esac
 
   say "=== Steam Frame: always worn ==="
-  if anything_applied; then
-    driver_applied   && say "Сейчас: ПРИМЕНЁН драйвер always_worn (шлем всегда надет)."
-    settings_applied && say "Сейчас: ПРИМЕНЁН запасной способ (настройки SteamVR)."
+  if is_fixed; then
+    say "Сейчас: ФИКС ПРИМЕНЁН (шлем не засыпает, когда его снимают)."
     say "  1) Вернуть всё как было"
-    say "  3) Диагностика"
-    say "  4) Удалить утилиту со шлема"
-    say "  0) Выход"
-    read -rp "Выбор: " c || c=0
-    case "$c" in 1) do_revert ;; 3) do_diagnose ;; 4) do_uninstall ;; *) ;; esac
   else
-    say "Сейчас: стандартное поведение (датчик присутствия работает)."
-    say "  1) Применить: шлем всегда надет (драйвер, рекомендуется)"
-    say "  2) Применить запасной способ (только настройки SteamVR)"
-    say "  3) Диагностика"
-    say "  4) Удалить утилиту со шлема"
-    say "  0) Выход"
-    read -rp "Выбор: " c || c=0
-    case "$c" in 1) do_apply_driver ;; 2) do_apply_settings ;; 3) do_diagnose ;; 4) do_uninstall ;; *) ;; esac
+    say "Сейчас: стандартное поведение (экран гаснет через 5 с после снятия)."
+    say "  1) Применить фикс: шлем всегда надет"
   fi
+  say "  2) Диагностика"
+  say "  3) Удалить утилиту со шлема"
+  say "  0) Выход"
+  read -rp "Выбор: " c || c=0
+  case "$c" in
+    1) if is_fixed; then do_revert; else do_apply; fi ;;
+    2) do_diagnose ;;
+    3) do_uninstall ;;
+    *) ;;
+  esac
   pause_exit 0
 }
 

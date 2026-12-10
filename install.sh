@@ -9,9 +9,8 @@ DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 
 mkdir -p "$APP_DIR" "$DESK" "$HOME/.local/share/applications"
 install -m 755 "$SRC/always-worn.sh" "$APP_DIR/always-worn.sh"
-# Пакет драйвера SteamVR (подключается только пунктом меню «Применить»).
-rm -rf "$APP_DIR/pkg"; mkdir -p "$APP_DIR/pkg"
-cp -r "$SRC/driver/always_worn" "$APP_DIR/pkg/always_worn"
+# Остатки старой версии с драйвером SteamVR.
+rm -rf "$APP_DIR/pkg"
 
 entry="[Desktop Entry]
 Type=Application
