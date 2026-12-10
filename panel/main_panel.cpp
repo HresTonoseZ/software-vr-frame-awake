@@ -175,6 +175,7 @@ int run_snapshot(const std::string& out, int page) {
   ApiClient api(self_exe());
   api.refresh_now();
   Panel panel(&api, fonts, exe_dir());
+  panel.set_preview(true);
   panel.set_page(std::clamp(page, 0, Panel::page_count() - 1));
   gl.bind_target();
   for (int i = 0; i < 3; ++i) {

@@ -1,2 +1,8 @@
-* text=auto eol=lf
+# Scripts run on the headset: keep LF even on a Windows checkout.
+* text=auto
+*.sh text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
 *.png binary

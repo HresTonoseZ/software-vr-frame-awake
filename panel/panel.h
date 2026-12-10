@@ -28,6 +28,8 @@ class Panel {
   bool wants_quit() const { return quit_; }
 
   void set_page(int page) { page_ = page; }
+  // Snapshots: show the state as an open window would have it (applied).
+  void set_preview(bool on) { preview_ = on; }
   static int page_count();
 
  private:
@@ -67,6 +69,7 @@ class Panel {
   unsigned seen_gen_ = 0;
   int page_ = 0;
   bool quit_ = false;
+  bool preview_ = false;
 
   // The user's choice, shown at once; replaced by the API's answer once it arrives.
   bool enabled_ = false;

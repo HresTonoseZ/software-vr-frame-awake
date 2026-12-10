@@ -128,7 +128,7 @@ std::string Panel::status_line(int* level) const {
     *level = 0;
     return "Off";
   }
-  if (!st_.in_sync || api_->busy()) {
+  if ((!st_.in_sync && !preview_) || api_->busy()) {
     *level = 2;
     return "Applying...";
   }

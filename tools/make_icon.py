@@ -1,4 +1,4 @@
-"""Draws packaging/icon.png (256x256): an open eye in FrameFX's palette. No dependencies."""
+"""Draws panel/icon.png (256x256): an open eye in FrameFX's palette. No dependencies."""
 import math, struct, sys, zlib
 
 N, SS = 256, 4
@@ -46,4 +46,4 @@ def chunk(t, d):
 
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", N, N, 8, 6, 0, 0, 0)) \
     + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
-open(sys.argv[1] if len(sys.argv) > 1 else "packaging/icon.png", "wb").write(png)
+open(sys.argv[1] if len(sys.argv) > 1 else "panel/icon.png", "wb").write(png)

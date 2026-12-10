@@ -75,7 +75,7 @@ if(FRAMEAWAKE_BUILD_PANEL)
   target_link_options(frameawake PRIVATE -static-libstdc++ -static-libgcc)
 
   install(TARGETS frameawake RUNTIME DESTINATION .)
-  install(FILES packaging/icon.png DESTINATION .)
+  install(FILES panel/icon.png DESTINATION .)
 endif()
 install(PROGRAMS packaging/install.sh packaging/uninstall.sh packaging/update.sh DESTINATION .)
 
