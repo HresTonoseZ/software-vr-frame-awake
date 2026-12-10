@@ -195,6 +195,8 @@ int run_snapshot(const std::string& out, int page) {
 }
 
 int run_panel() {
+  // Launched from the desktop: open in VR, on the headset's panel.
+  if (autostart::hand_over_to_vr(self_exe())) return 0;
   if (!take_instance_lock() && !replace_running_panel()) return 0;
   struct sigaction sa {};
   sa.sa_handler = on_signal;
