@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include <unistd.h>
+
+#include "core.h"
 
 namespace {
 
@@ -20,7 +23,6 @@ const ImU32 kButtonHover = IM_COL32(54, 59, 70, 255);
 const ImU32 kTrack = IM_COL32(44, 48, 56, 255);
 const ImU32 kAccent = IM_COL32(26, 159, 255, 255);
 const ImU32 kAccentHover = IM_COL32(64, 176, 255, 255);
-const ImU32 kAccentSoft = IM_COL32(26, 159, 255, 45);
 const ImU32 kDanger = IM_COL32(200, 60, 55, 255);
 const ImU32 kDangerHover = IM_COL32(220, 80, 75, 255);
 const ImU32 kText = IM_COL32(222, 224, 226, 255);
@@ -29,7 +31,7 @@ const ImU32 kLine = IM_COL32(255, 255, 255, 12);
 const ImU32 kGreen = IM_COL32(89, 191, 64, 255);
 const ImU32 kWarn = IM_COL32(229, 161, 75, 255);
 
-const char* const kPages[] = {"Главная", "Для разработчиков", "О программе"};
+const char* const kPages[] = {"Home", "Developers", "About"};
 
 struct Choice {
   int minutes;  // 0 = never
@@ -37,13 +39,11 @@ struct Choice {
   const char* desc;
 };
 const Choice kChoices[] = {
-    {1, "1 мин", "Экраны гаснут через минуту"},     {5, "5 мин", "Короткий перерыв"},
-    {10, "10 мин", "Отошли ненадолго"},            {15, "15 мин", "Сменить контроллер, попить"},
-    {30, "30 мин", "Перерыв подлиннее"},           {60, "1 час", "Шлем лежит, но готов"},
-    {120, "2 часа", "Долгие стримы и запись"},      {0, "Никогда", "Экраны всегда включены"},
+    {1, "1 min", "A quick pause"},          {5, "5 min", "Short break"},
+    {10, "10 min", "Away for a moment"},    {15, "15 min", "Grab a drink"},
+    {30, "30 min", "Longer break"},         {60, "1 hour", "Resting, ready to go"},
+    {120, "2 hours", "Streams and recording"}, {0, "Never", "Screens always stay on"},
 };
-
-float control_width(float row_width) { return std::min(600.0f, row_width * 0.55f); }
 
 ImVec2 text_size(ImFont* f, const char* s, float wrap = 0.0f) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, wrap, s); }
 
@@ -56,49 +56,44 @@ void advance_to(float x, float y) {
   ImGui::Dummy(ImVec2(1.0f, 0.0f));
 }
 
-float row_height(ImFont* regular, ImFont* small, const char* desc, float wrap) {
-  if (!desc || !*desc) return 80.0f;
-  const float dh = small->CalcTextSizeA(small->FontSize, FLT_MAX, wrap, desc).y;
-  return std::max(100.0f, 16.0f + regular->FontSize + 6.0f + dh + 20.0f);
-}
-
 ImU32 fade(ImU32 c, float a) {
   const unsigned alpha = unsigned(float((c >> IM_COL32_A_SHIFT) & 0xFF) * a);
   return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+}
+
+std::string short_sha(const std::string& s) { return s.size() > 7 ? s.substr(0, 7) : s; }
+
+std::string timeout_text(int m) {
+  if (m <= 0) return "never";
+  char buf[48];
+  if (m < 60)
+    std::snprintf(buf, sizeof(buf), "%d min", m);
+  else if (m % 60 == 0)
+    std::snprintf(buf, sizeof(buf), "%d h", m / 60);
+  else
+    std::snprintf(buf, sizeof(buf), "%d h %d min", m / 60, m % 60);
+  return buf;
 }
 
 }  // namespace
 
 int Panel::page_count() { return int(sizeof(kPages) / sizeof(kPages[0])); }
 
-Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string uninstall_script)
-    : api_(api), fonts_(fonts), uninstall_script_(std::move(uninstall_script)) {
+Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
+    : api_(api), fonts_(fonts), exe_dir_(std::move(exe_dir)) {
   st_ = api_->status();
   seen_gen_ = api_->generation();
   enabled_ = st_.enabled;
   timeout_min_ = st_.timeout_min;
-  if (timeout_min_ > 0) slider_min_ = std::min(timeout_min_, 240);
 }
 
 // ---------------------------------------------------------------- actions --
-
-std::string Panel::timeout_text(int m) const {
-  if (m <= 0) return "никогда";
-  char buf[48];
-  if (m < 60)
-    std::snprintf(buf, sizeof(buf), "%d мин", m);
-  else if (m % 60 == 0)
-    std::snprintf(buf, sizeof(buf), "%d ч", m / 60);
-  else
-    std::snprintf(buf, sizeof(buf), "%d ч %d мин", m / 60, m % 60);
-  return buf;
-}
 
 void Panel::set_enabled(bool on) {
   enabled_ = on;
   local_until_s_ = now_s_ + 6.0;
   api_->run({on ? "enable" : "disable"});
-  toast(on ? "Включено: шлем всегда надет" : "Выключено: обычное поведение");
+  toast(on ? "On: the headset always counts as worn" : "Off: screens turn off as usual");
 }
 
 void Panel::set_timeout(int minutes) {
@@ -106,7 +101,17 @@ void Panel::set_timeout(int minutes) {
   timeout_min_ = minutes;
   local_until_s_ = now_s_ + 6.0;
   api_->run({"set", "timeout", minutes > 0 ? std::to_string(minutes) : "never"});
-  toast(minutes > 0 ? "Экраны гаснут через " + timeout_text(minutes) + " после снятия" : "Экраны не гаснут никогда");
+  toast(minutes > 0 ? "Screens turn off " + timeout_text(minutes) + " after you take it off"
+                    : "Screens never turn off");
+}
+
+// The updater closes this window, installs and opens it again.
+void Panel::start_update() {
+  const std::string cmd = "setsid '" + exe_dir_ + "/frameawake' update --install >/dev/null 2>&1 < /dev/null &";
+  if (std::system(cmd.c_str()) == 0)
+    toast("Updating... FrameAwake will reopen", 10.0);
+  else
+    toast("Could not start the update");
 }
 
 void Panel::toast(const std::string& text, double seconds) {
@@ -117,18 +122,18 @@ void Panel::toast(const std::string& text, double seconds) {
 std::string Panel::status_line(int* level) const {
   if (!st_.valid) {
     *level = 2;
-    return st_.error.empty() ? "Подключение..." : st_.error;
+    return st_.error.empty() ? "Connecting..." : st_.error;
   }
   if (!enabled_) {
     *level = 0;
-    return "Выключено · экраны гаснут через 5 с после снятия";
+    return "Off";
   }
   if (!st_.in_sync || api_->busy()) {
     *level = 2;
-    return "Применяется...";
+    return "Applying...";
   }
   *level = 1;
-  return timeout_min_ > 0 ? "Работает · экраны гаснут через " + timeout_text(timeout_min_) : "Работает · экраны не гаснут";
+  return timeout_min_ > 0 ? "On · screens off after " + timeout_text(timeout_min_) : "On · screens stay on";
 }
 
 // --------------------------------------------------------------- widgets --
@@ -180,70 +185,13 @@ bool Panel::option_card(const char* title, const char* desc, bool selected, bool
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = interact(ImGui::InvisibleButton("##card", ImVec2(width, height)));
-  const float a = dim ? 0.55f : 1.0f;
+  const float a = dim ? 0.5f : 1.0f;
   dl->AddRectFilled(p, ImVec2(p.x + width, p.y + height), ImGui::IsItemHovered() ? kCardHover : kCard, 8);
-  if (selected) {
-    dl->AddRect(p, ImVec2(p.x + width, p.y + height), fade(kAccent, a), 8, 0, 3.0f);
-    dl->AddCircleFilled(ImVec2(p.x + width - 28, p.y + 30), 9, fade(kAccent, a), 20);
-  }
+  if (selected) dl->AddRect(p, ImVec2(p.x + width, p.y + height), fade(kAccent, a), 8, 0, 3.0f);
   draw_text(dl, fonts_.bold, ImVec2(p.x + 22, p.y + 18), fade(selected ? IM_COL32_WHITE : kText, a), title);
   draw_text(dl, fonts_.small, ImVec2(p.x + 22, p.y + 26 + fonts_.bold->FontSize), fade(kDim, a), desc, width - 44);
   ImGui::PopID();
   return clicked;
-}
-
-bool Panel::minutes_slider(const char* label, const char* desc, int* minutes, int lo, int hi, bool dim) {
-  ImGui::PushID(label);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x;
-  const float x1 = p.x + w;
-  const float control_w = control_width(w);
-  const float label_w = w - control_w - 32;
-  const float h = row_height(fonts_.regular, fonts_.small, desc, label_w);
-  const float a = dim ? 0.55f : 1.0f;
-
-  const float ly = p.y + (desc ? 16.0f : (h - fonts_.regular->FontSize) * 0.5f);
-  draw_text(dl, fonts_.regular, ImVec2(p.x, ly), fade(kText, a), label);
-  if (desc) draw_text(dl, fonts_.small, ImVec2(p.x, ly + fonts_.regular->FontSize + 6), kDim, desc, label_w);
-
-  const float val_w = 170.0f;
-  const float tx0 = x1 - control_w, tx1 = x1 - val_w - 20, ty = p.y + h * 0.5f, span = tx1 - tx0;
-  ImGui::SetCursorScreenPos(ImVec2(tx0 - 20, p.y));
-  interact(ImGui::InvisibleButton("##slider", ImVec2(span + 40, h)));
-  bool changed = false;
-  if (ImGui::IsItemActive()) {
-    const float t = std::clamp((ImGui::GetIO().MousePos.x - tx0) / span, 0.0f, 1.0f);
-    const int nv = lo + int(t * float(hi - lo) + 0.5f);
-    if (nv != *minutes) {
-      *minutes = nv;
-      changed = true;
-    }
-    // Like Steam's sliders: a tick per step, a bump at either end.
-    if (step_slider_ != ImGui::GetItemID()) {
-      step_slider_ = ImGui::GetItemID();
-      step_bucket_ = nv;
-    } else if (nv != step_bucket_) {
-      step_bucket_ = nv;
-      feedback(nv == lo || nv == hi ? Feedback::Edge : Feedback::Step);
-    }
-  }
-  const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
-  const float t = std::clamp(float(*minutes - lo) / float(hi - lo), 0.0f, 1.0f);
-  dl->AddRectFilled(ImVec2(tx0, ty - 4), ImVec2(tx1, ty + 4), kTrack, 4);
-  dl->AddRectFilled(ImVec2(tx0, ty - 4), ImVec2(tx0 + span * t, ty + 4), fade(kAccent, a), 4);
-  const float kx = tx0 + span * t;
-  if (hot) dl->AddCircleFilled(ImVec2(kx, ty), 26, kAccentSoft, 32);
-  dl->AddCircleFilled(ImVec2(kx, ty), 15, fade(IM_COL32_WHITE, a), 32);
-
-  const std::string v = timeout_text(*minutes);
-  const ImVec2 ts = text_size(fonts_.regular, v.c_str());
-  draw_text(dl, fonts_.regular, ImVec2(x1 - ts.x, ty - ts.y * 0.5f), fade(hot ? IM_COL32_WHITE : kText, a), v.c_str());
-
-  dl->AddLine(ImVec2(p.x, p.y + h - 0.5f), ImVec2(x1, p.y + h - 0.5f), kLine, 1.0f);
-  advance_to(p.x, p.y + h);
-  ImGui::PopID();
-  return changed;
 }
 
 void Panel::page_title(const char* title, const char* subtitle) {
@@ -293,21 +241,46 @@ void Panel::code_block(const std::string& text) {
   advance_to(p.x, p.y + ts.y + 44 + 20);
 }
 
-void Panel::banner(const char* title, const char* text, const char* action, bool* clicked) {
+void Panel::about_card(const char* name, const std::string& version_line) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float w = ImGui::GetContentRegionAvail().x;
-  const float bw = text_size(fonts_.bold, action).x + 64;
-  const float tw = w - bw - 80;
-  const float th = text_size(fonts_.small, text, tw).y;
-  const float h = std::max(110.0f, 24.0f + fonts_.bold->FontSize + 8.0f + th + 24.0f);
+  const float h = 28 + fonts_.bold->FontSize + 8 + 2 * (fonts_.small->FontSize + 6) + 22;
   dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kCard, 8);
-  dl->AddRectFilled(ImVec2(p.x, p.y), ImVec2(p.x + 5, p.y + h), kWarn, 3);
-  draw_text(dl, fonts_.bold, ImVec2(p.x + 28, p.y + 22), kText, title);
-  draw_text(dl, fonts_.small, ImVec2(p.x + 28, p.y + 30 + fonts_.bold->FontSize), kDim, text, tw);
-  ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw - 24, p.y + (h - 60) * 0.5f));
-  *clicked = button(action, true);
-  advance_to(p.x, p.y + h + 8);
+  float y = p.y + 28;
+  draw_text(dl, fonts_.bold, ImVec2(p.x + 28, y), IM_COL32_WHITE, name);
+  y += fonts_.bold->FontSize + 8;
+  draw_text(dl, fonts_.small, ImVec2(p.x + 28, y), kDim, version_line.c_str());
+  y += fonts_.small->FontSize + 6;
+  draw_text(dl, fonts_.small, ImVec2(p.x + 28, y), kDim, "Developer: hrestonosez");
+  advance_to(p.x, p.y + h + 4);
+}
+
+// Steam-style scrolling: press on empty space and drag up or down; a flick
+// keeps coasting. Call inside the scrolling child, after its items.
+void Panel::drag_scroll() {
+  ImGuiIO& io = ImGui::GetIO();
+  const float dt = std::max(io.DeltaTime, 1e-3f);
+  if (ImGui::IsMouseClicked(0) && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered()) {
+    dragging_ = true;
+    scroll_vel_ = 0;
+  }
+  if (dragging_) {
+    if (ImGui::IsMouseDown(0)) {
+      const float dy = io.MouseDelta.y;
+      ImGui::SetScrollY(ImGui::GetScrollY() - dy);
+      scroll_vel_ = 0.6f * scroll_vel_ + 0.4f * (-dy / dt);
+    } else {
+      dragging_ = false;
+    }
+  } else if (std::fabs(scroll_vel_) > 30.0f) {
+    const float y = ImGui::GetScrollY() + scroll_vel_ * dt;
+    ImGui::SetScrollY(y);
+    scroll_vel_ *= std::exp(-dt * 5.0f);
+    if (y <= 0.0f || y >= ImGui::GetScrollMaxY()) scroll_vel_ = 0;
+  } else {
+    scroll_vel_ = 0;
+  }
 }
 
 // ----------------------------------------------------------------- pages --
@@ -327,11 +300,10 @@ void Panel::draw_sidebar(float width, float height) {
   dl->AddCircleFilled(ImVec2(o.x + pad + 8, y + fonts_.small->FontSize * 0.5f + 1), 7, dot, 16);
   draw_text(dl, fonts_.small, ImVec2(o.x + pad + 26, y), level == 2 ? kWarn : kText, status.c_str(), inner - 26);
   y += text_size(fonts_.small, status.c_str(), inner - 26).y + 6;
-  const char* vr = !st_.valid ? "" : st_.steamvr ? "SteamVR запущен · меняется сразу" : "SteamVR не запущен · применится при запуске";
+  const char* vr = !st_.valid ? "" : st_.steamvr ? "SteamVR running" : "SteamVR not running";
   draw_text(dl, fonts_.small, ImVec2(o.x + pad, y), kDim, vr, inner);
-  y += text_size(fonts_.small, vr, inner).y;
 
-  advance_to(o.x + pad - 8, y + 30);
+  advance_to(o.x + pad - 8, y + fonts_.small->FontSize + 30);
   for (int i = 0; i < page_count(); ++i)
     if (nav_item(kPages[i], page_ == i, inner + 16)) page_ = i;
 
@@ -340,100 +312,90 @@ void Panel::draw_sidebar(float width, float height) {
   dl->AddLine(ImVec2(o.x + pad, by), ImVec2(o.x + width - pad, by), kLine, 1.0f);
   ImGui::SetCursorScreenPos(ImVec2(o.x + pad, by + 12));
   if (interact(ImGui::InvisibleButton("##master", ImVec2(inner, 96)))) set_enabled(!enabled_);
-  draw_text(dl, fonts_.bold, ImVec2(o.x + pad, by + 24), kText, "Шлем всегда надет");
-  draw_text(dl, fonts_.small, ImVec2(o.x + pad, by + 30 + fonts_.bold->FontSize), kDim, enabled_ ? "вкл" : "выкл");
+  draw_text(dl, fonts_.bold, ImVec2(o.x + pad, by + 24), kText, "Always worn");
+  draw_text(dl, fonts_.small, ImVec2(o.x + pad, by + 30 + fonts_.bold->FontSize), kDim, enabled_ ? "on" : "off");
   toggle_switch(ImVec2(o.x + width - pad, by + 60), enabled_);
   advance_to(o.x, o.y + height);
 }
 
 void Panel::page_home() {
-  page_title("Главная", "Шлем не засыпает, когда его снимают или когда датчик присутствия ошибается.");
+  page_title("Home", "The headset stays awake when you take it off or when the presence sensor gets it wrong.");
 
-  if (!enabled_) {
-    bool on = false;
-    banner("FrameAwake выключен", "Сейчас всё как обычно: экраны гаснут через 5 секунд после снятия шлема.",
-           "Включить", &on);
-    if (on) set_enabled(true);
-  }
-
-  section("Гасить экраны после снятия");
+  section("Turn the screens off after");
   const float avail = ImGui::GetContentRegionAvail().x;
   const int cols = 4;
   const float gap = 20.0f, cw = (avail - gap * (cols - 1)) / cols, ch = 128.0f;
   const ImVec2 start = ImGui::GetCursorScreenPos();
   int i = 0, picked = -1;
-  bool preset = false;
   for (const Choice& c : kChoices) {
     ImGui::SetCursorScreenPos(ImVec2(start.x + (i % cols) * (cw + gap), start.y + (i / cols) * (ch + gap)));
-    const bool sel = timeout_min_ == c.minutes;
-    preset |= sel;
-    if (option_card(c.title, c.desc, sel, !enabled_, cw, ch)) picked = c.minutes;
+    if (option_card(c.title, c.desc, timeout_min_ == c.minutes, !enabled_, cw, ch)) picked = c.minutes;
     ++i;
   }
   advance_to(start.x, start.y + ((i + cols - 1) / cols) * (ch + gap));
-  if (picked >= 0) {
-    if (picked > 0) slider_min_ = std::min(picked, 240);
-    set_timeout(picked);
-  }
+  if (picked >= 0) set_timeout(picked);
 
-  section("Своё время");
-  const std::string desc = preset || timeout_min_ == 0
-                               ? std::string("Перетащите, чтобы выбрать от 1 минуты до 4 часов")
-                               : "Сейчас: " + timeout_text(timeout_min_);
-  if (minutes_slider("Гасить через", desc.c_str(), &slider_min_, 1, 240, !enabled_)) {
-    timeout_min_ = slider_min_;
-    local_until_s_ = now_s_ + 6.0;
-    slider_pending_ = true;
-    slider_changed_s_ = now_s_;
-  }
-
-  ImGui::Dummy(ImVec2(1, 24));
-  note("Снятый шлем светит экранами: не оставляйте его линзами к солнцу, свет через линзы прожигает дисплеи. "
-       "Батарея садится быстрее. Через час без ввода Steam всё равно усыпит шлем сам.");
+  ImGui::Dummy(ImVec2(1, 12));
+  note("FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
+       "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
 }
 
-void Panel::page_api() {
-  page_title("Для разработчиков",
-             "Управляйте FrameAwake из своих программ и скриптов. Каждая команда печатает один JSON-объект.");
-  section("Команды");
-  command_row("frameawake status", "Текущее состояние");
-  command_row("frameawake enable · disable · toggle", "Включить, выключить, переключить. Пакет не удаляется");
-  command_row("frameawake set timeout 10", "Гасить экраны через 10 минут после снятия (1-1440)");
-  command_row("frameawake set timeout never", "Никогда не гасить экраны");
-  command_row("frameawake apply", "Применить сохранённые настройки заново");
-  command_row("frameawake restore", "Вернуть настройки SteamVR как было");
-  note("Путь: ~/.local/bin/frameawake. Код выхода: 0 успех, 1 ошибка (в JSON поле error), 2 неверные аргументы. "
-       "Добавьте --pretty для читаемого JSON. Настройки: ~/.config/frameawake/config.json.");
-  section("Ответ status сейчас");
-  code_block(st_.json.empty() ? std::string("(ещё нет ответа)") : st_.json);
+void Panel::page_developers() {
+  page_title("Developers", "Control FrameAwake from your own apps and scripts. Every command prints one JSON object.");
+  section("Commands");
+  command_row("frameawake status", "Current state");
+  command_row("frameawake enable · disable · toggle", "Turn FrameAwake on or off; nothing is uninstalled");
+  command_row("frameawake set timeout 10", "Turn the screens off 10 minutes after taking the headset off (1-1440)");
+  command_row("frameawake set timeout never", "Never turn the screens off");
+  command_row("frameawake release · apply", "Put SteamVR back but keep the settings / apply them again");
+  command_row("frameawake update [--install]", "Check GitHub for a newer build, or install it");
+  ImGui::Dummy(ImVec2(1, 16));
+  note("Path: ~/.local/bin/frameawake. Exit code 0 on success, 1 on error (see \"error\"), 2 on bad usage. "
+       "Add --pretty for indented JSON. Changes made here show up in the window at once.");
+  section("status, right now");
+  code_block(st_.json.empty() ? std::string("(no answer yet)") : st_.json);
 }
 
 void Panel::page_about() {
-  page_title("О программе", "FrameAwake 1.0.0 · для Steam Frame");
-  section("Что меняется");
-  note("Два ключа SteamVR в steamvr.vrsettings, секция power:\n"
-       "turnOffScreensTimeout: через сколько секунд после снятия гаснут экраны (обычно 5).\n"
-       "pauseCompositorOnStandby: ставить ли картинку на паузу (обычно да).\n\n"
-       "Пока SteamVR запущен, они меняются сразу, без перезапуска. При выключении FrameAwake "
-       "возвращаются точно такими, какими были до него.");
-  if (!st_.settings_file.empty()) note(("Файл: " + st_.settings_file).c_str());
+  page_title("About");
+  const std::string commit = short_sha(fa::kCommit);
+  about_card("FrameAwake", std::string("Version ") + fa::kVersion + (commit.empty() ? "" : " · build " + commit));
 
-  section("Удаление");
-  note("Вернёт настройки SteamVR как было и удалит FrameAwake со шлема: программу, ярлыки и настройки.");
-  const bool confirming = now_s_ < confirm_uninstall_until_s_;
-  if (confirming) {
-    if (button("Точно удалить", false, 0, true)) {
-      if (uninstall_script_.empty() || access(uninstall_script_.c_str(), X_OK) != 0) {
-        toast("Не найден uninstall.sh");
-      } else {
-        const std::string cmd = "setsid '" + uninstall_script_ + "' >/dev/null 2>&1 &";
-        if (std::system(cmd.c_str()) == 0) quit_ = true;
-      }
+  section("Updates");
+  const bool checking = upd_.state == UpdateInfo::State::Checking;
+  std::string text = "Get the newest build from GitHub.";
+  ImU32 colour = 0;
+  if (checking)
+    text = "Checking GitHub...";
+  else if (upd_.state == UpdateInfo::State::Done && !upd_.ok)
+    text = upd_.error, colour = kWarn;
+  else if (upd_.state == UpdateInfo::State::Done && upd_.available)
+    text = "A new build is available: " + short_sha(upd_.latest), colour = kGreen;
+  else if (upd_.state == UpdateInfo::State::Done)
+    text = "You have the newest build.";
+  note(text.c_str(), colour);
+  if (upd_.state == UpdateInfo::State::Done && upd_.ok && upd_.available) {
+    if (button("Update now", true)) start_update();
+  } else if (button(checking ? "Checking..." : "Check for updates", false) && !checking) {
+    api_->check_update();
+    upd_.state = UpdateInfo::State::Checking;
+  }
+
+  section("Uninstall");
+  note("Puts SteamVR back as it was and removes FrameAwake from the headset.");
+  if (now_s_ < confirm_uninstall_until_s_) {
+    if (button("Confirm uninstall", false, 0, true)) {
+      const std::string script = exe_dir_ + "/uninstall.sh";
+      const std::string cmd = "setsid '" + script + "' >/dev/null 2>&1 < /dev/null &";
+      if (access(script.c_str(), X_OK) == 0 && std::system(cmd.c_str()) == 0)
+        quit_ = true;
+      else
+        toast("uninstall.sh not found");
       confirm_uninstall_until_s_ = 0;
     }
     ImGui::SameLine(0, 16);
-    if (button("Отмена", false)) confirm_uninstall_until_s_ = 0;
-  } else if (button("Удалить FrameAwake", false)) {
+    if (button("Cancel", false)) confirm_uninstall_until_s_ = 0;
+  } else if (button("Uninstall", false)) {
     confirm_uninstall_until_s_ = now_s_ + 5.0;
   }
 }
@@ -460,10 +422,11 @@ void Panel::draw() {
                     ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
   switch (page_) {
     case 0: page_home(); break;
-    case 1: page_api(); break;
+    case 1: page_developers(); break;
     default: page_about(); break;
   }
   ImGui::Dummy(ImVec2(1, 40));
+  drag_scroll();
   ImGui::EndChild();
   ImGui::PopStyleColor();
   ImGui::PopStyleVar();
@@ -482,7 +445,6 @@ void Panel::draw() {
 
   if (hovered_now_ && hovered_now_ != hovered_last_) feedback(Feedback::Hover);
   hovered_last_ = hovered_now_;
-  if (!ImGui::IsAnyItemActive()) step_slider_ = 0;
 }
 
 bool Panel::interact(bool pressed) {
@@ -494,24 +456,19 @@ bool Panel::interact(bool pressed) {
 
 bool Panel::tick(double now_s) {
   now_s_ = now_s;
-  bool redraw = false;
-
-  // The slider applies once it is released (and has been still for a moment).
-  if (slider_pending_ && !ImGui::IsAnyItemActive() && now_s - slider_changed_s_ > 0.3) {
-    slider_pending_ = false;
-    set_timeout(slider_min_);
-  }
+  bool redraw = dragging_ || scroll_vel_ != 0.0f;  // keep coasting
 
   const unsigned g = api_->generation();
   if (g != seen_gen_) {
     seen_gen_ = g;
     st_ = api_->status();
+    upd_ = api_->update_info();
     redraw = true;
-    if (!st_.error.empty() && st_.error != last_error_) toast("Ошибка: " + st_.error, 5.0);
+    if (!st_.error.empty() && st_.error != last_error_) toast("Error: " + st_.error, 5.0);
     last_error_ = st_.error;
     // Follow the real state (also changes made by other programs through the API),
     // unless the user just changed something that is still on its way.
-    if (st_.valid && now_s >= local_until_s_ && !api_->busy() && !slider_pending_) {
+    if (st_.valid && now_s >= local_until_s_ && !api_->busy()) {
       enabled_ = st_.enabled;
       timeout_min_ = st_.timeout_min;
     }

@@ -3,7 +3,9 @@
 // keyboard buttons; in Desktop Mode it is an ordinary window.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -43,11 +45,16 @@ std::string self_exe() {
   return buf;
 }
 
-std::string uninstall_script() {
+std::string exe_dir() {
   const std::string exe = self_exe();
   const size_t slash = exe.rfind('/');
-  return slash == std::string::npos ? "" : exe.substr(0, slash) + "/uninstall.sh";
+  return slash == std::string::npos ? "." : exe.substr(0, slash);
 }
+
+// SIGTERM / SIGINT / SIGHUP (logout, pkill, the updater) end the loop like the
+// window's close button, so SteamVR is always put back.
+std::atomic<bool> g_stop{false};
+void on_signal(int) { g_stop = true; }
 
 std::string runtime_dir() {
   const char* rt = std::getenv("XDG_RUNTIME_DIR");
@@ -167,7 +174,7 @@ int run_snapshot(const std::string& out, int page) {
   UiFonts fonts = setup_imgui(kWidth, kHeight);
   ApiClient api(self_exe());
   api.refresh_now();
-  Panel panel(&api, fonts, uninstall_script());
+  Panel panel(&api, fonts, exe_dir());
   panel.set_page(std::clamp(page, 0, Panel::page_count() - 1));
   gl.bind_target();
   for (int i = 0; i < 3; ++i) {
@@ -187,14 +194,21 @@ int run_snapshot(const std::string& out, int page) {
 
 int run_panel() {
   if (!take_instance_lock() && !replace_running_panel()) return 0;
+  struct sigaction sa {};
+  sa.sa_handler = on_signal;
+  sigaction(SIGTERM, &sa, nullptr);
+  sigaction(SIGINT, &sa, nullptr);
+  sigaction(SIGHUP, &sa, nullptr);
   X11Window win;
   if (!win.open(kWidth, kHeight, kTitle)) return 1;
   remember_window(win.id());
   UiFonts fonts = setup_imgui(win.width(), win.height());
+  // FrameAwake works while its window is open: apply the saved choice now,
+  // put SteamVR back when the window closes.
   ApiClient api(self_exe());
-  api.refresh_now();
+  api.run_now({"apply"});
   api.start();
-  Panel panel(&api, fonts, uninstall_script());
+  Panel panel(&api, fonts, exe_dir());
 
   Haptics haptics([&win]() -> unsigned long {
     if (const unsigned long id = win.steam_app_id()) return id;
@@ -209,7 +223,7 @@ int run_panel() {
 
   int redraw_frames = 3;
   double last = now_s();
-  while (!panel.wants_quit()) {
+  while (!panel.wants_quit() && !g_stop) {
     bool input = false;
     if (!win.pump(ImGui::GetIO(), &input)) break;
     if (input) redraw_frames = 3;
@@ -227,6 +241,8 @@ int run_panel() {
   }
 
   unlink(window_file().c_str());
+  api.stop();
+  if (!panel.wants_quit()) api.run_now({"release"});  // uninstall restores by itself
   ImGui_ImplOpenGL3_Shutdown();
   ImGui::DestroyContext();
   win.close();

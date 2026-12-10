@@ -1,82 +1,77 @@
 # FrameAwake
 
-Steam Frame остаётся включённым, когда его снимают: экраны не гаснут через 5 секунд, а картинка не ставится на паузу.
-Можно выбрать, через сколько минут после снятия гасить экраны, или не гасить никогда.
+Keeps the **Steam Frame awake when you take it off**: the screens do not go dark after 5 seconds and the image is
+not paused. Choose how long after taking the headset off the screens turn off (1 minute to 2 hours), or never.
 
-- окно в стиле Steam Frame и FrameFX: крупные элементы, вибрация контроллеров, работает как панель из меню «+»;
-- включается и выключается одним переключателем, без перезапуска SteamVR и без удаления;
-- API для других программ: команды `frameawake ...` с ответом в JSON;
-- при выключении и удалении настройки SteamVR возвращаются точно такими, какими были.
+- Steam-style window, the same look as FrameFX: big controls, controller haptics, drag to scroll, opens from the **+** menu
+- Works while its window is open. Closing the window puts SteamVR back, so the screens turn off as usual
+- JSON API for other programs (`frameawake ...`)
+- Update from GitHub and uninstall from the **About** page; SteamVR's settings always come back exactly as they were
 
-## Как это работает
+## How it works
 
-SteamVR гасит экраны через `power.turnOffScreensTimeout` секунд после того, как датчик присутствия сообщил «шлем снят»
-(по умолчанию 5), и ставит картинку на паузу (`power.pauseCompositorOnStandby`). FrameAwake меняет эти два ключа:
+SteamVR turns the screens off `power.turnOffScreensTimeout` seconds after the presence sensor reports the headset
+was taken off (5 by default) and pauses the image (`power.pauseCompositorOnStandby`). FrameAwake changes these two keys:
 
-| Ключ | SteamVR | FrameAwake |
+| Key | SteamVR | FrameAwake |
 |---|---|---|
-| `power.turnOffScreensTimeout` | `5` с | выбранное время (1–1440 мин) или «никогда» (1 год) |
+| `power.turnOffScreensTimeout` | `5` s | the chosen time (1–1440 min) or never (1 year) |
 | `power.pauseCompositorOnStandby` | `true` | `false` |
 
-Пока SteamVR запущен, ключи меняются сразу через `IVRSettings` (из `libopenvr_api.so` самого SteamVR), и SteamVR сам
-сохраняет их в `~/.config/openvr/config/steamvr.vrsettings`. Если SteamVR не запущен, FrameAwake правит этот файл,
-и SteamVR прочитает его при запуске. Исходные значения хранятся в `~/.config/frameawake/original.json`,
-пока FrameAwake включён.
+While SteamVR runs, the keys change at once through `IVRSettings` (SteamVR's own `libopenvr_api.so`); otherwise
+FrameAwake edits `~/.config/openvr/config/steamvr.vrsettings`. The original values are kept in
+`~/.config/frameawake/original.json` while FrameAwake's values are in place.
 
-Пробовали и отказались: свой драйвер SteamVR, пишущий `/proximity = true` во вход шлема (запись проходит, но standby
-не отменяет), и ключ `proximity` в конфиге устройства (драйвер `cv` берёт его из кода, а не из файла).
-Подробности в истории git.
+Tried and dropped: a SteamVR driver writing `/proximity = true` to the headset input (accepted, but standby still
+happens) and a `proximity` key in the device config (the `cv` driver ignores it). See the git history.
 
 ## API
 
 ```bash
-frameawake status                      # текущее состояние
-frameawake enable | disable | toggle   # включить / выключить / переключить
-frameawake set timeout 10              # гасить экраны через 10 минут после снятия (1-1440)
-frameawake set timeout never           # никогда не гасить
-frameawake apply                       # применить сохранённые настройки заново
-frameawake restore                     # вернуть SteamVR как было и забыть состояние FrameAwake
+frameawake status                      # current state
+frameawake enable | disable | toggle
+frameawake set timeout 10              # screens off 10 minutes after taking the headset off (1-1440)
+frameawake set timeout never
+frameawake apply                       # apply the saved settings (the window does this when it opens)
+frameawake release                     # put SteamVR back, keep the settings (the window does this when it closes)
+frameawake restore                     # put SteamVR back and forget FrameAwake's state
+frameawake update [--install]          # check GitHub for a newer build / install it
 frameawake version
 ```
 
-Команда лежит в `~/.local/bin/frameawake`. Каждая печатает один JSON-объект (`--pretty` для отступов):
+The command is `~/.local/bin/frameawake`. Every command prints one JSON object (`--pretty` to indent):
 
 ```json
-{"ok":true,"name":"FrameAwake","version":"1.0.0","enabled":true,"timeout_minutes":0,"never":true,
- "steamvr_running":true,"screens_off_after_seconds":31536000.0,"pause_on_standby":false,"in_sync":true,
- "settings_file":"/home/steamos/.config/openvr/config/steamvr.vrsettings"}
+{"ok":true,"name":"FrameAwake","version":"1.1.0","commit":"...","enabled":true,"timeout_minutes":0,"never":true,
+ "active":true,"steamvr_running":true,"screens_off_after_seconds":31536000.0,"pause_on_standby":false,
+ "in_sync":true,"settings_file":"/home/steamos/.config/openvr/config/steamvr.vrsettings"}
 ```
 
-- `timeout_minutes`: 0 = никогда; `screens_off_after_seconds` и `pause_on_standby`: что SteamVR использует сейчас.
-- `in_sync`: SteamVR совпадает с выбранным в FrameAwake.
-- Ошибка: `{"ok":false,"error":"..."}`, код выхода 1; неверные аргументы: код 2.
+- `timeout_minutes`: 0 = never. `active`: FrameAwake's values are in SteamVR now.
+- `screens_off_after_seconds`, `pause_on_standby`: what SteamVR uses right now.
+- Errors: `{"ok":false,"error":"..."}` with exit code 1; bad usage: exit code 2.
 
-Окно само работает через этот API, поэтому изменения из других программ сразу видны в нём.
+The window uses this same API, so changes made by other programs show up in it at once.
 
-## Установка на шлем
+## Install
 
-Пакет собирается в GitHub Actions и лежит в ветке `builds`. С ПК по SSH:
+CI builds the package and publishes it to the `builds` branch. From a PC, over SSH:
 
 ```bash
-gh run download -n frameawake-aarch64        # или git fetch origin builds
+gh run download -n frameawake-aarch64        # or: git fetch origin builds
 scp frameawake-aarch64.tar.gz steamos@frame:/tmp/
 ssh steamos@frame 'tar -xzf /tmp/frameawake-aarch64.tar.gz -C /tmp && /tmp/frameawake/install.sh'
 ```
 
-Установщик кладёт программу в `~/.local/share/frameawake`, ярлык на рабочий стол и в меню,
-команду в `~/.local/bin`. Настройки старой версии (`software-vr-always-worn`) переносятся, а сама она удаляется.
+The installer puts the program in `~/.local/share/frameawake`, shortcuts on the desktop and in the app menu, and the
+command in `~/.local/bin`.
 
-Удаление: в окне «О программе» → «Удалить FrameAwake», или `~/.local/share/frameawake/uninstall.sh`.
+**Update** from the headset: About → Check for updates. It reads the `builds` branch, so the headset needs read access
+to this repository (a public repository, or git credentials on the headset).
 
-## Сборка
+**Uninstall**: About → Uninstall, or `~/.local/share/frameawake/uninstall.sh`.
 
-```bash
-TOOLCHAIN=cmake/aarch64-linux-gnu.cmake bash packaging/package.sh   # Debian x86 + crossbuild-essential-arm64
-```
+## Development
 
-Снимок окна без дисплея (на шлеме): `frameawake --snapshot out.png [страница]`.
-
-## Осторожно
-
-Снятый шлем светит экранами: не оставляйте его линзами к солнцу, свет через линзы прожигает дисплеи.
-Батарея садится быстрее. Через час без ввода Steam усыпляет шлем сам, это FrameAwake не меняет.
+`frameawake --snapshot out.png [page]` renders the window without a display.
+`bash packaging/package.sh` builds, tests and packages natively on aarch64.

@@ -61,6 +61,18 @@ void test_roundtrip(const std::string& initial) {
   CHECK(fa::file_exists(fa::original_file()));
   CHECK(fa::status(*be).in_sync);
 
+  // Release (window closed): SteamVR back as before, the switch stays on; apply brings it back.
+  CHECK(fa::release(*be, &err));
+  if (initial.empty())
+    CHECK(!fa::file_exists(vrs));
+  else
+    CHECK(read_json(vrs) == before);
+  CHECK(fa::load_config().enabled);
+  CHECK(!fa::status(*be).active);
+  CHECK(!fa::status(*be).in_sync);
+  CHECK(fa::apply(fa::load_config(), *be, &err));
+  CHECK(fa::status(*be).active && fa::status(*be).in_sync);
+
   // Change the timeout while enabled; the original stays the first one.
   c.timeout_min = 10;
   CHECK(fa::apply(c, *be, &err));

@@ -18,6 +18,12 @@ set(FETCHCONTENT_QUIET OFF)
 FetchContent_Declare(json
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+# Source commit and GitHub repository of this build (set by CI), used by the
+# About page and `frameawake update`.
+set(FRAMEAWAKE_COMMIT "$ENV{GITHUB_SHA}" CACHE STRING "source commit of this build")
+set(FRAMEAWAKE_REPO "$ENV{GITHUB_REPOSITORY}" CACHE STRING "owner/name of the GitHub repository")
+add_compile_definitions(FRAMEAWAKE_COMMIT="${FRAMEAWAKE_COMMIT}" FRAMEAWAKE_REPO="${FRAMEAWAKE_REPO}")
+
 # OpenVR headers only; the runtime library comes from the installed SteamVR and
 # is loaded at runtime (src/openvr_loader.cpp).
 FetchContent_Declare(openvr
@@ -71,7 +77,7 @@ if(FRAMEAWAKE_BUILD_PANEL)
   install(TARGETS frameawake RUNTIME DESTINATION .)
   install(FILES packaging/icon.png DESTINATION .)
 endif()
-install(PROGRAMS packaging/install.sh packaging/uninstall.sh DESTINATION .)
+install(PROGRAMS packaging/install.sh packaging/uninstall.sh packaging/update.sh DESTINATION .)
 
 # --------------------------------------------------------------- tests --
 if(FRAMEAWAKE_BUILD_TESTS)

@@ -13,7 +13,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/frameawake"
 mkdir -p "$DEST" "$BIN" "$APPS" "$DESK"
 install -m 755 "$SRC/frameawake" "$DEST/frameawake.new" && mv -f "$DEST/frameawake.new" "$DEST/frameawake"
 install -m 644 "$SRC/icon.png" "$DEST/icon.png"
-install -m 755 "$SRC/uninstall.sh" "$DEST/uninstall.sh"
+install -m 755 "$SRC/uninstall.sh" "$SRC/update.sh" "$DEST/"
 ln -sfn "$DEST/frameawake" "$BIN/frameawake"
 
 entry="[Desktop Entry]
@@ -51,12 +51,13 @@ out = {
 json.dump(out, open(sys.argv[2] + "/original.json", "w"), indent=2)
 json.dump({"enabled": True, "timeout_minutes": 0}, open(sys.argv[2] + "/config.json", "w"), indent=2)
 PY
-  echo "Перенесены настройки из software-vr-always-worn."
+  echo "Settings taken over from software-vr-always-worn."
 fi
 rm -rf "$OLD"
 rm -f "$DESK/software-vr-always-worn.desktop" "$APPS/software-vr-always-worn.desktop"
 
-# Apply the saved choice (live if SteamVR is running).
-"$DEST/frameawake" apply >/dev/null 2>&1 || true
+# FrameAwake works only while its window is open: until then SteamVR keeps its
+# own behaviour (this also puts back what the old version had changed).
+"$DEST/frameawake" release >/dev/null 2>&1 || true
 
-echo "FrameAwake установлен: ярлык на рабочем столе, команда: $BIN/frameawake"
+echo "FrameAwake installed: desktop shortcut and + menu, command: $BIN/frameawake"

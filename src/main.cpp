@@ -5,7 +5,9 @@
 //   frameawake enable | disable | toggle
 //   frameawake set timeout <minutes|never>
 //   frameawake apply                    re-apply the saved config
+//   frameawake release                  put SteamVR back, keep the config (window closed)
 //   frameawake restore                  put SteamVR back and forget FrameAwake's state
+//   frameawake update [--install]       check GitHub for a newer build / install it
 //   frameawake --snapshot out.png [page]
 //
 // Every API command prints one JSON object on stdout (see status_json) and
@@ -16,6 +18,9 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include <limits.h>
+#include <unistd.h>
 
 #include "core.h"
 
@@ -47,7 +52,9 @@ int usage() {
       "                                       screens turn off this long after the headset\n"
       "                                       is taken off (1-1440 minutes, or never)\n"
       "  frameawake apply                     re-apply the saved settings\n"
+      "  frameawake release                   put SteamVR back, keep the settings\n"
       "  frameawake restore                   put SteamVR back and forget FrameAwake's state\n"
+      "  frameawake update [--install]        check GitHub for a newer build, or install it\n"
       "  frameawake version\n"
       "\n"
       "Add --pretty for indented JSON. Exit code 0 on success, 1 on error, 2 on bad usage.\n",
@@ -55,7 +62,6 @@ int usage() {
   return 2;
 }
 
-// Runs a config change and prints the resulting status.
 int change(const fa::Config& c, bool pretty) {
   auto be = fa::open_backend();
   std::string err;
@@ -76,14 +82,44 @@ bool parse_timeout(const std::string& s, int* minutes) {
   return true;
 }
 
+std::string self_dir() {
+  char buf[PATH_MAX];
+  const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n <= 0) return ".";
+  buf[n] = 0;
+  std::string p(buf);
+  return p.substr(0, p.rfind('/'));
+}
+
+// Hands over to update.sh (exec, so that the installer's "stop the window"
+// does not stop this process too).
+int update(bool install, bool pretty) {
+  const std::string dir = self_dir();
+  const std::string script = dir + "/update.sh";
+  if (access(script.c_str(), R_OK) != 0) return fail("update.sh not found next to frameawake", pretty);
+  std::vector<std::string> a = {"bash",       script,           "--repo",   fa::kRepo,
+                                "--current",  fa::kCommit,      "--asset",  "frameawake-aarch64.tar.gz",
+                                "--dir",      "frameawake",     "--mode",   install ? "install" : "check"};
+  if (install) {
+    a.insert(a.end(), {"--stop", "frameawake", "--restart", dir + "/frameawake"});
+  }
+  std::vector<char*> argv;
+  for (std::string& s : a) argv.push_back(s.data());
+  argv.push_back(nullptr);
+  execvp("bash", argv.data());
+  return fail("cannot run bash", pretty);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-  bool pretty = false;
+  bool pretty = false, install = false;
   std::vector<std::string> args;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--pretty") == 0)
       pretty = true;
+    else if (std::strcmp(argv[i], "--install") == 0)
+      install = true;
     else
       args.emplace_back(argv[i]);
   }
@@ -94,9 +130,12 @@ int main(int argc, char** argv) {
   if (cmd == "--snapshot" && args.size() >= 2) return run_snapshot(args[1], args.size() >= 3 ? std::atoi(args[2].c_str()) : 0);
   if (cmd == "help" || cmd == "--help" || cmd == "-h") return usage();
   if (cmd == "version" || cmd == "--version") {
-    print_json({{"ok", true}, {"name", "FrameAwake"}, {"version", fa::kVersion}}, pretty);
+    print_json({{"ok", true}, {"name", "FrameAwake"}, {"version", fa::kVersion}, {"commit", fa::kCommit},
+                {"repository", fa::kRepo}},
+               pretty);
     return 0;
   }
+  if (cmd == "update") return update(install, pretty);
   if (cmd == "status") {
     auto be = fa::open_backend();
     print_json(fa::status_json(fa::status(*be)), pretty);
@@ -125,10 +164,10 @@ int main(int argc, char** argv) {
     }
     return fail("usage: frameawake set timeout <minutes|never>", pretty, 2);
   }
-  if (cmd == "restore") {
+  if (cmd == "release" || cmd == "restore") {
     auto be = fa::open_backend();
     std::string err;
-    if (!fa::restore_all(*be, &err)) return fail(err, pretty);
+    if (!(cmd == "release" ? fa::release(*be, &err) : fa::restore_all(*be, &err))) return fail(err, pretty);
     print_json(fa::status_json(fa::status(*be)), pretty);
     return 0;
   }

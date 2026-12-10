@@ -19,7 +19,9 @@ std::string shell_quote(const std::string& s) {
 
 ApiClient::ApiClient(std::string exe) : exe_(std::move(exe)) {}
 
-ApiClient::~ApiClient() {
+ApiClient::~ApiClient() { stop(); }
+
+void ApiClient::stop() {
   {
     std::lock_guard<std::mutex> l(mu_);
     stop_ = true;
@@ -41,6 +43,22 @@ void ApiClient::run(const std::vector<std::string>& args) {
 }
 
 void ApiClient::refresh_now() { exec({"status"}); }
+
+void ApiClient::run_now(const std::vector<std::string>& args) { exec(args); }
+
+void ApiClient::check_update() {
+  {
+    std::lock_guard<std::mutex> l(mu_);
+    if (update_.state == UpdateInfo::State::Checking) return;
+    update_.state = UpdateInfo::State::Checking;
+  }
+  run({"update"});
+}
+
+UpdateInfo ApiClient::update_info() {
+  std::lock_guard<std::mutex> l(mu_);
+  return update_;
+}
 
 UiStatus ApiClient::status() {
   std::lock_guard<std::mutex> l(mu_);
@@ -86,6 +104,17 @@ void ApiClient::exec(const std::vector<std::string>& args) {
   }
   const nlohmann::json j = nlohmann::json::parse(out, nullptr, false);
   std::lock_guard<std::mutex> l(mu_);
+  if (!args.empty() && args[0] == "update") {
+    update_.state = UpdateInfo::State::Done;
+    const bool parsed = j.is_object();
+    update_.ok = parsed && j.value("ok", false);
+    update_.available = parsed && j.value("available", false);
+    update_.current = parsed ? j.value("current", std::string()) : "";
+    update_.latest = parsed ? j.value("latest", std::string()) : "";
+    update_.error = parsed ? j.value("error", std::string()) : "No answer from the updater";
+    gen_.fetch_add(1);
+    return;
+  }
   if (j.is_discarded() || !j.is_object()) {
     status_.error = "frameawake did not answer";
   } else if (!j.value("ok", false)) {
@@ -98,6 +127,7 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     status_.steamvr = j.value("steamvr_running", false);
     status_.off_after_s = j.value("screens_off_after_seconds", 5.0);
     status_.in_sync = j.value("in_sync", true);
+    status_.active = j.value("active", false);
     status_.settings_file = j.value("settings_file", std::string());
     status_.json = j.dump(2);
   }

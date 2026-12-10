@@ -282,6 +282,18 @@ bool apply(const Config& c, Backend& be, std::string* err) {
   return true;
 }
 
+bool release(Backend& be, std::string* err) {
+  if (!file_exists(original_file())) return true;
+  Original o;
+  if (!load_original(o)) {
+    if (err) *err = "cannot read " + original_file();
+    return false;
+  }
+  if (!put_back(be, o, err)) return false;
+  std::remove(original_file().c_str());
+  return true;
+}
+
 bool restore_all(Backend& be, std::string* err) {
   if (file_exists(original_file())) {
     Original o;
@@ -305,10 +317,11 @@ Status status(Backend& be) {
   s.steamvr_running = be.live();
   s.settings_file = vrsettings_path();
   be.get(&s.timeout_s, &s.pause);
+  s.active = file_exists(original_file());
   if (s.cfg.enabled)
-    s.in_sync = std::fabs(s.timeout_s - target_timeout_s(s.cfg)) < 0.5 && !s.pause;
+    s.in_sync = s.active && std::fabs(s.timeout_s - target_timeout_s(s.cfg)) < 0.5 && !s.pause;
   else
-    s.in_sync = !file_exists(original_file());
+    s.in_sync = !s.active;
   return s;
 }
 
@@ -317,9 +330,11 @@ nlohmann::json status_json(const Status& s) {
   j["ok"] = true;
   j["name"] = "FrameAwake";
   j["version"] = kVersion;
+  j["commit"] = kCommit;
   j["enabled"] = s.cfg.enabled;
   j["timeout_minutes"] = s.cfg.timeout_min;  // 0 = never
   j["never"] = s.cfg.timeout_min == 0;
+  j["active"] = s.active;
   j["steamvr_running"] = s.steamvr_running;
   j["screens_off_after_seconds"] = s.timeout_s;
   j["pause_on_standby"] = s.pause;

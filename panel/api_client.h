@@ -19,8 +19,17 @@ struct UiStatus {
   double off_after_s = 5.0;
   bool in_sync = true;
   std::string settings_file;
+  bool active = false;
   std::string json;   // last answer, pretty-printed
   std::string error;  // last command's error, empty if it worked
+};
+
+// Answer of `frameawake update` (check for a newer build on GitHub).
+struct UpdateInfo {
+  enum class State { Idle, Checking, Done } state = State::Idle;
+  bool ok = false;
+  bool available = false;
+  std::string current, latest, error;
 };
 
 class ApiClient {
@@ -28,10 +37,14 @@ class ApiClient {
   explicit ApiClient(std::string exe);
   ~ApiClient();
 
+  void stop();                                  // finishes the running command, stops the worker
   void start();                                 // starts the worker (polls status every few seconds)
   void run(const std::vector<std::string>& args);  // queue a command
   void refresh_now();                           // blocking status (snapshots)
+  void run_now(const std::vector<std::string>& args);  // blocking command (on exit)
+  void check_update();                          // queue `update` (check only)
   UiStatus status();
+  UpdateInfo update_info();
   unsigned generation() const { return gen_.load(); }  // bumps on every new answer
   bool busy();
 
@@ -47,5 +60,6 @@ class ApiClient {
   bool stop_ = false;
   bool running_cmd_ = false;
   UiStatus status_;
+  UpdateInfo update_;
   std::atomic<unsigned> gen_{0};
 };

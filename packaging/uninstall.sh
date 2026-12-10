@@ -9,9 +9,13 @@ APPS="$HOME/.local/share/applications"
 DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/frameawake"
 
+# Close the window first (it puts SteamVR back as it closes).
+pkill -TERM -x frameawake 2>/dev/null || true
+for _ in $(seq 1 50); do pgrep -x frameawake >/dev/null || break; sleep 0.1; done
+
 if [ -x "$DEST/frameawake" ]; then
   if ! "$DEST/frameawake" restore >/dev/null 2>&1; then
-    echo "Не удалось вернуть настройки SteamVR; FrameAwake не удалён." >&2
+    echo "Could not put SteamVR's settings back; FrameAwake was not removed." >&2
     exit 1
   fi
 fi
@@ -22,5 +26,5 @@ if [ -L "$BIN/frameawake" ] && [ "$(readlink "$BIN/frameawake")" = "$DEST/framea
 fi
 rm -rf "$DEST" "$CONF"
 
-command -v notify-send >/dev/null && notify-send -i dialog-information "FrameAwake" "FrameAwake удалён, настройки SteamVR возвращены" 2>/dev/null || true
-echo "FrameAwake удалён, настройки SteamVR возвращены."
+command -v notify-send >/dev/null && notify-send -i dialog-information "FrameAwake" "FrameAwake removed, SteamVR settings restored" 2>/dev/null || true
+echo "FrameAwake removed, SteamVR settings restored."

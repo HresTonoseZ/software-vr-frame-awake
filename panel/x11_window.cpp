@@ -52,24 +52,47 @@ ImGuiKey to_imgui_key(KeySym k) {
   }
 }
 
-// 64x64 window icon matching icon.png (three sliders), as _NET_WM_ICON ARGB data.
+// 64x64 window icon matching icon.png (an open eye, see tools/make_icon.py),
+// drawn with 4x4 supersampling as _NET_WM_ICON ARGB data.
 void set_icon(Display* dpy, Window win) {
-  const int n = 64;
-  std::vector<unsigned long> data(2 + n * n, 0xff17191eUL);
+  const int n = 64, ss = 4;
+  const float k = 256.0f / n;  // icon.png is drawn on a 256 grid
+  std::vector<unsigned long> data(2 + n * n, 0);
   data[0] = n;
   data[1] = n;
-  const unsigned long colours[3] = {0xff5dcaa5UL, 0xff85b7ebUL, 0xffef9f27UL};
-  const int rows[3] = {17, 32, 47}, knobs[3] = {14, 36, 18};
-  auto put = [&](int x, int y, unsigned long c) {
-    if (x >= 0 && y >= 0 && x < n && y < n) data[2 + size_t(y) * n + x] = c;
+  auto sq = [](float v) { return v * v; };
+  auto rounded = [&](float x, float y) {
+    const float r = 56, cx = std::min(std::max(x, r), 256 - r), cy = std::min(std::max(y, r), 256 - r);
+    return sq(x - cx) + sq(y - cy) <= r * r;
   };
-  for (int i = 0; i < 3; ++i) {
-    for (int x = 12; x <= 52; ++x)
-      for (int dy = -2; dy <= 2; ++dy) put(x, rows[i] + dy, colours[i]);
-    for (int dy = -5; dy <= 5; ++dy)
-      for (int dx = -5; dx <= 5; ++dx)
-        if (dx * dx + dy * dy <= 25) put(knobs[i] + dx, rows[i] + dy, 0xffffffffUL);
-  }
+  auto almond = [&](float x, float y, float s) {
+    const float R = 150 * s, d = 105 * s;
+    return sq(x - 128) + sq(y - 128 + d) <= R * R && sq(x - 128) + sq(y - 128 - d) <= R * R;
+  };
+  const float bg[3] = {23, 25, 30}, acc[3] = {26, 159, 255}, white[3] = {240, 244, 248};
+  for (int py = 0; py < n; ++py)
+    for (int px = 0; px < n; ++px) {
+      float sum[3] = {0, 0, 0};
+      int hits = 0;
+      for (int sy = 0; sy < ss; ++sy)
+        for (int sx = 0; sx < ss; ++sx) {
+          const float x = (px + (sx + 0.5f) / ss) * k, y = (py + (sy + 0.5f) / ss) * k;
+          if (!rounded(x, y)) continue;
+          const float* c = bg;
+          const float r2 = sq(x - 128) + sq(y - 128);
+          if (r2 <= 30 * 30)
+            c = sq(x - 140) + sq(y - 116) > 81 ? white : acc;
+          else if ((r2 <= 46 * 46 && almond(x, y, 1.0f)) || (almond(x, y, 1.0f) && !almond(x, y, 0.86f)))
+            c = acc;
+          for (int i = 0; i < 3; ++i) sum[i] += c[i];
+          ++hits;
+        }
+      if (!hits) continue;
+      const unsigned long a = (unsigned long)(255.0f * hits / (ss * ss));
+      unsigned long rgb[3];
+      for (int i = 0; i < 3; ++i) rgb[i] = (unsigned long)(sum[i] / hits);
+      data[2 + size_t(py) * n + px] = (a << 24) | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+    }
   const Atom icon = XInternAtom(dpy, "_NET_WM_ICON", False);
   XChangeProperty(dpy, win, icon, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(data.data()),
                   int(data.size()));

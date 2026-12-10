@@ -15,7 +15,15 @@
 
 namespace fa {
 
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.1.0";
+#ifndef FRAMEAWAKE_COMMIT
+#define FRAMEAWAKE_COMMIT ""
+#endif
+#ifndef FRAMEAWAKE_REPO
+#define FRAMEAWAKE_REPO ""
+#endif
+constexpr const char* kCommit = FRAMEAWAKE_COMMIT;  // source commit of this build (CI)
+constexpr const char* kRepo = FRAMEAWAKE_REPO;      // owner/name on GitHub
 constexpr const char* kSection = "power";
 constexpr const char* kTimeoutKey = "turnOffScreensTimeout";
 constexpr const char* kPauseKey = "pauseCompositorOnStandby";
@@ -42,6 +50,7 @@ struct Original {
 struct Status {
   Config cfg;
   bool steamvr_running = false;
+  bool active = false;                 // FrameAwake's values are in SteamVR now
   double timeout_s = kDefaultTimeout;  // what SteamVR uses now
   bool pause = kDefaultPause;
   bool in_sync = true;                 // SteamVR matches cfg
@@ -87,6 +96,9 @@ Original read_original_from_file(const std::string& vrsettings);
 // Makes SteamVR match `c` and saves `c`. On error returns false and leaves the
 // saved config as it was.
 bool apply(const Config& c, Backend& be, std::string* err);
+// Puts SteamVR back as it was but keeps the config (the window does this when
+// it closes; `apply` brings the values back).
+bool release(Backend& be, std::string* err);
 // Puts SteamVR back as it was and forgets FrameAwake's state (config too).
 bool restore_all(Backend& be, std::string* err);
 
