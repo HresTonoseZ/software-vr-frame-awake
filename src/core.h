@@ -15,13 +15,16 @@
 
 namespace fa {
 
-constexpr const char* kVersion = "1.3.5";
+#ifndef FRAMEAWAKE_VERSION
+#define FRAMEAWAKE_VERSION "0.0.0"
+#endif
 #ifndef FRAMEAWAKE_COMMIT
 #define FRAMEAWAKE_COMMIT ""
 #endif
 #ifndef FRAMEAWAKE_REPO
 #define FRAMEAWAKE_REPO ""
 #endif
+constexpr const char* kVersion = FRAMEAWAKE_VERSION;  // project(VERSION) in CMakeLists.txt
 constexpr const char* kCommit = FRAMEAWAKE_COMMIT;  // source commit of this build (CI)
 constexpr const char* kRepo = FRAMEAWAKE_REPO;      // owner/name on GitHub
 constexpr const char* kSection = "power";
@@ -32,7 +35,7 @@ constexpr bool kDefaultPause = true;
 constexpr double kNeverSeconds = 31536000.0;  // "never": one year
 constexpr int kMaxMinutes = 24 * 60;
 
-// What the user wants. Stored in ~/.config/frameawake/config.json.
+// What the user wants. Stored in ~/.local/share/frameawake/user/config.json.
 struct Config {
   bool enabled = false;
   int timeout_min = 0;  // 0 = never turn the screens off
@@ -58,7 +61,9 @@ struct Status {
 };
 
 // Paths.
-std::string config_dir();      // $XDG_CONFIG_HOME/frameawake
+std::string data_dir();        // ~/.local/share/frameawake
+std::string program_dir();     // .../frameawake/app (replaced as a whole on update)
+std::string config_dir();      // .../frameawake/user (settings, survive updates)
 std::string config_file();     // .../config.json
 std::string original_file();   // .../original.json (exists only while FrameAwake holds changes)
 std::string vrsettings_path(); // SteamVR's steamvr.vrsettings, found via openvrpaths.vrpath

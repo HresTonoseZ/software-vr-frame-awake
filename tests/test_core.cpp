@@ -34,6 +34,7 @@ std::string make_home() {
   std::string home = d ? d : "/tmp/frameawake-test";
   setenv("HOME", home.c_str(), 1);
   setenv("XDG_CONFIG_HOME", (home + "/.config").c_str(), 1);
+  unsetenv("XDG_DATA_HOME");  // settings go to $HOME/.local/share/frameawake/user
   // Steam Frame layout: SteamVR's config folder listed in openvrpaths.vrpath.
   fa::write_text_file_atomic(home + "/.config/openvr/openvrpaths.vrpath",
                              "{\"config\":[\"" + home + "/.config/openvr/config\"],\"version\":1}\n");

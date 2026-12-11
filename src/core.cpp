@@ -33,6 +33,11 @@ std::string xdg_config_home() {
   return x.empty() ? home() + "/.config" : x;
 }
 
+std::string xdg_data_home() {
+  const std::string x = env("XDG_DATA_HOME");
+  return x.empty() || x[0] != '/' ? home() + "/.local/share" : x;
+}
+
 bool parse_file(const std::string& path, ojson& out) {
   std::string text;
   if (!read_text_file(path, text)) return false;
@@ -45,7 +50,11 @@ bool parse_file(const std::string& path, ojson& out) {
 
 // ------------------------------------------------------------------ paths --
 
-std::string config_dir() { return xdg_config_home() + "/frameawake"; }
+// Everything FrameAwake owns lives under one folder (data_dir), the same
+// layout as FrameFX: app/ (program), app.previous/ (rollback), user/ (settings).
+std::string data_dir() { return xdg_data_home() + "/frameawake"; }
+std::string program_dir() { return data_dir() + "/app"; }
+std::string config_dir() { return data_dir() + "/user"; }
 std::string config_file() { return config_dir() + "/config.json"; }
 std::string original_file() { return config_dir() + "/original.json"; }
 

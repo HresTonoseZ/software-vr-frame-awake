@@ -16,7 +16,7 @@ wrong. FrameAwake lets you choose how long the screens stay on: from 1 minute to
 - **Start with the headset**: the window opens with your settings every time the headset starts.
 - All settings are remembered between restarts.
 - A JSON API, so other apps and scripts can control FrameAwake.
-- Update and uninstall from the window. SteamVR's own settings come back exactly as they were.
+- Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind. SteamVR's own settings come back exactly as they were.
 
 Developer: **HresTonoseZ**
 
@@ -35,8 +35,12 @@ curl -fsSL https://raw.githubusercontent.com/HresTonoseZ/software-vr-frame-awake
 Both install the [latest release](https://github.com/HresTonoseZ/software-vr-frame-awake/releases/latest).
 After that, open **FrameAwake** from the **+** menu.
 
-- **Update:** About → Check for updates.
+- **Update:** About → Check for updates, or run `Install.bat` again. Your settings are kept.
+- **Roll back:** About → Go back to the previous version (kept after each update).
 - **Uninstall:** About → Uninstall, or run `Uninstall.bat` on the PC.
+
+Every download is checked against the release's `.sha256`. An update puts the new version next to the old one and
+switches over in one step, so a cut-off update leaves the old version working.
 
 ## Screenshots
 
@@ -55,6 +59,7 @@ frameawake autostart on | off        # start with the headset
 frameawake apply | release           # apply the settings / put SteamVR back (the window does this)
 frameawake restore                   # put SteamVR back and forget FrameAwake's state
 frameawake update [--install]        # check releases for a newer version / install it
+frameawake rollback                  # go back to the version before the last update
 ```
 
 The command is `~/.local/bin/frameawake`. Every command prints one JSON object; add `--pretty` to indent it.
@@ -67,11 +72,26 @@ SteamVR turns the screens off `power.turnOffScreensTimeout` seconds (5 by defaul
 that the headset was taken off. It also pauses the image (`power.pauseCompositorOnStandby`).
 
 FrameAwake sets that timeout to your choice and the pause to `false`. It changes them live through SteamVR's own
-`IVRSettings` and keeps the original values in `~/.config/frameawake/original.json` so it can put them back.
+`IVRSettings` and keeps the original values in `~/.local/share/frameawake/user/original.json` so it can put them back.
 
 FrameAwake works while its window is open. **Start with the headset** adds a systemd user service that is bound to
 `steamvr.service`: it opens the window with your settings when the headset starts. Closing the window turns
 FrameAwake off until the next start.
+
+## Files on the headset
+
+| Path | What |
+|---|---|
+| `~/.local/share/frameawake/app/` | the program; an update replaces it as a whole |
+| `~/.local/share/frameawake/app.previous/` | the version before the last update, for a rollback |
+| `~/.local/share/frameawake/user/` | settings |
+| `~/.local/share/applications/frameawake.desktop` | the **+** menu entry |
+| `~/Desktop/FrameAwake.desktop` | desktop shortcut |
+| `~/.local/bin/frameawake` | the API command |
+| `~/.config/systemd/user/frameawake-autostart.service` | only with **Start with the headset** |
+
+Names: **FrameAwake** where you read it (window, menu, shortcut), `frameawake` for files, commands and services.
+No root: the read-only system partition is never touched. Uninstalling removes all of the above.
 
 ## Repository
 
@@ -91,5 +111,10 @@ updates use the latest release.
 Local builds:
 - `bash packaging/package.sh` builds natively on aarch64.
 - `packaging\build.ps1` builds with Docker.
+- `packaging\deploy.ps1 -FromSource` builds this checkout on the headset, installs it and deletes the sources and
+  the build (in `~/.cache`) afterwards, also when the build fails.
+
+The scripts in `packaging/` are the same in FrameAwake and FrameFX apart from the app's names and the part of
+`install.sh` marked as the app's own.
 
 `frameawake --snapshot out.png [page]` renders the window without a display.

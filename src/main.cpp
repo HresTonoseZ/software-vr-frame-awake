@@ -8,6 +8,7 @@
 //   frameawake release                  put SteamVR back, keep the config (window closed)
 //   frameawake restore                  put SteamVR back and forget FrameAwake's state
 //   frameawake update [--install]       check GitHub for a newer build / install it
+//   frameawake rollback                 go back to the version before the last update
 //   frameawake autostart on|off         start with the headset (keeps the settings while SteamVR runs)
 //   frameawake service                  what autostart runs (until SteamVR stops)
 //   frameawake --snapshot out.png [page]
@@ -59,6 +60,7 @@ int usage() {
       "  frameawake release                   put SteamVR back, keep the settings\n"
       "  frameawake restore                   put SteamVR back and forget FrameAwake's state\n"
       "  frameawake update [--install]        check GitHub for a newer build, or install it\n"
+      "  frameawake rollback                  go back to the version before the last update\n"
       "  frameawake autostart on|off          start with the headset: the settings stay active\n"
       "                                       while SteamVR runs, also with the window closed\n"
       "  frameawake version\n"
@@ -116,6 +118,15 @@ int update(bool install, bool pretty) {
   return fail("cannot run bash", pretty);
 }
 
+// Goes back to the version kept in app.previous/ (install.sh --rollback, exec
+// for the same reason as update) and opens the window again.
+int rollback(bool pretty) {
+  const std::string script = self_dir() + "/install.sh";
+  if (access(script.c_str(), R_OK) != 0) return fail("install.sh not found next to frameawake", pretty);
+  execlp("bash", "bash", script.c_str(), "--rollback", "--restart", (char*)nullptr);
+  return fail("cannot run bash", pretty);
+}
+
 // Runs while SteamVR runs (started by the autostart unit): applies the saved
 // settings, opens the window on the headset, and puts SteamVR back when it
 // stops, unless the window is still open.
@@ -170,6 +181,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (cmd == "update") return update(install, pretty);
+  if (cmd == "rollback") return rollback(pretty);
   if (cmd == "service") return service();
   if (cmd == "autostart") {
     if (args.size() == 2 && (args[1] == "on" || args[1] == "off")) {

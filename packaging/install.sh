@@ -1,48 +1,65 @@
 #!/usr/bin/env bash
-# Installs FrameAwake for the current user on the Steam Frame (no root needed).
-# Run from the unpacked package folder. Running it again updates in place.
+# FrameAwake installer for the Steam Frame (no root). Run from the unpacked package:
+#   bash install.sh                            install or update (settings are kept)
+#   bash install.sh --rollback                 go back to the version before the last update
+#   bash install.sh --uninstall [--keep-settings]   remove FrameAwake (uninstall.sh does the same)
+#   add --restart to open the window afterwards (in-app update and rollback do)
+#
+# What FrameAwake puts on the headset, and nothing else (--uninstall removes all of it):
+#   ~/.local/share/frameawake/app/             the program, replaced as a whole on update
+#   ~/.local/share/frameawake/app.previous/    the version before, for --rollback
+#   ~/.local/share/frameawake/user/            settings
+#   ~/.local/share/applications/frameawake.desktop   launcher (Steam Frame "+" menu, app menu)
+#   ~/Desktop/FrameAwake.desktop               desktop shortcut
+#   ~/.local/bin/frameawake                    the API command (link into app/)
+#   ~/.config/systemd/user/frameawake-autostart.service   only with "Start with the headset"
+#   $XDG_RUNTIME_DIR/frameawake/               locks in RAM, gone after reboot
+# Names: "FrameAwake" where people read it (window, menu, desktop shortcut),
+# "frameawake" for files, folders, commands and services.
+# No root, the read-only system partition is never touched.
+#
+# This file is the same in FrameAwake and FrameFX except for the part marked
+# "FrameAwake only" below.
 set -euo pipefail
 
+# ---------------------------------------------------------------- the app --
+APP=frameawake
+NAME=FrameAwake
+EXE=frameawake
+PACKAGE_FILES="frameawake icon.png install.sh uninstall.sh update.sh VERSION"
+GENERIC_NAME="Headset always worn"
+COMMENT="Keeps the Steam Frame awake when you take it off"
+CATEGORIES="Utility;"
+
+# ------------------------------------------------------------------ paths --
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST="$HOME/.local/share/frameawake"
-BIN="$HOME/.local/bin"
-APPS="$HOME/.local/share/applications"
-DESK="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
-CONF="${XDG_CONFIG_HOME:-$HOME/.config}/frameawake"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+DATA="$DATA_HOME/$APP"
+PROG="$DATA/app"
+PREV="$DATA/app.previous"
+USER_DIR="$DATA/user"
+LOGS="$DATA/logs"
+APP_LAUNCHER="$DATA_HOME/applications/$APP.desktop"
+DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+DESKTOP_LAUNCHER="$DESKTOP_DIR/$NAME.desktop"
+CLI_LINK="$HOME/.local/bin/$APP"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$APP-autostart.service"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$APP"
+BUILD_LEFTOVERS="$HOME/.cache/$APP-build."  # deploy.ps1 -FromSource, if it was cut off
 
-# Close a running window first (it puts SteamVR back as it closes).
-pkill -TERM -x frameawake 2>/dev/null || true
-for _ in $(seq 1 50); do pgrep -x frameawake >/dev/null || break; sleep 0.1; done
+# ------------------------------------------------------ FrameAwake only --
+LEGACY_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/frameawake"     # settings until 1.3.5
+LEGACY_SCRIPT="$DATA_HOME/software-vr-always-worn"            # the console script before 1.0
 
-mkdir -p "$DEST" "$BIN" "$APPS" "$DESK"
-install -m 755 "$SRC/frameawake" "$DEST/frameawake.new" && mv -f "$DEST/frameawake.new" "$DEST/frameawake"
-install -m 644 "$SRC/icon.png" "$DEST/icon.png"
-install -m 755 "$SRC/uninstall.sh" "$SRC/update.sh" "$DEST/"
-ln -sfn "$DEST/frameawake" "$BIN/frameawake"
-
-entry="[Desktop Entry]
-Type=Application
-Name=FrameAwake
-GenericName=Headset always worn
-Comment=Keeps the Steam Frame awake when you take it off
-Exec=$DEST/frameawake
-Icon=$DEST/icon.png
-StartupWMClass=FrameAwake
-Terminal=false
-Categories=Utility;
-StartupNotify=false"
-printf '%s\n' "$entry" > "$DESK/frameawake.desktop"
-printf '%s\n' "$entry" > "$APPS/frameawake.desktop"
-chmod +x "$DESK/frameawake.desktop"
-command -v gio >/dev/null && gio set "$DESK/frameawake.desktop" metadata::trusted true 2>/dev/null || true
-
-# Earlier version (software-vr-always-worn console script): take over its saved
-# original SteamVR values so that turning FrameAwake off still restores them, then
-# remove it.
-OLD="$HOME/.local/share/software-vr-always-worn"
-if [ -f "$OLD/state.json" ] && [ ! -f "$CONF/original.json" ]; then
-  mkdir -p "$CONF"
-  python3 - "$OLD/state.json" "$CONF" <<'PY'
+# Settings of older versions move into user/ (the first install of this layout).
+app_migrate() {
+  if [ -d "$LEGACY_CONF" ]; then
+    cp -rn "$LEGACY_CONF"/. "$USER_DIR"/ 2>/dev/null || true
+    rm -rf "$LEGACY_CONF"
+  fi
+  if [ -f "$LEGACY_SCRIPT/state.json" ] && [ ! -f "$USER_DIR/original.json" ]; then
+    python3 - "$LEGACY_SCRIPT/state.json" "$USER_DIR" <<'PY'
 import json, sys
 old = json.load(open(sys.argv[1]))
 orig = old.get("original", {})
@@ -55,19 +72,193 @@ out = {
 json.dump(out, open(sys.argv[2] + "/original.json", "w"), indent=2)
 json.dump({"enabled": True, "timeout_minutes": 0}, open(sys.argv[2] + "/config.json", "w"), indent=2)
 PY
-  echo "Settings taken over from software-vr-always-worn."
-fi
-rm -rf "$OLD"
-rm -f "$DESK/software-vr-always-worn.desktop" "$APPS/software-vr-always-worn.desktop"
+    echo "Settings taken over from software-vr-always-worn."
+  fi
+  rm -rf "$LEGACY_SCRIPT"
+  rm -f "$DESKTOP_DIR/software-vr-always-worn.desktop" "$DATA_HOME/applications/software-vr-always-worn.desktop"
+}
 
-# With "Start with the headset" on, the service brings the settings back (it was
-# stopped with the window above). Otherwise FrameAwake works only while its
-# window is open, so SteamVR keeps its own behaviour until then.
-UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-if [ -e "$UNIT_DIR/steamvr.service.wants/frameawake-autostart.service" ]; then
-  "$DEST/frameawake" autostart on >/dev/null 2>&1 || true  # rewrites the unit for this version
-else
-  "$DEST/frameawake" release >/dev/null 2>&1 || true
-fi
+# After the program is in place. Without "Start with the headset" FrameAwake
+# works only while its window is open, so SteamVR keeps its own behaviour.
+app_after_install() {
+  autostart_enabled || "$PROG/$EXE" release >/dev/null 2>&1 || true
+}
 
-echo "FrameAwake installed: desktop shortcut and + menu, command: $BIN/frameawake"
+# Before anything is removed: SteamVR's settings must come back first.
+app_before_uninstall() {
+  [ -x "$PROG/$EXE" ] || return 0
+  if ! "$PROG/$EXE" restore >/dev/null 2>&1; then
+    echo "Could not put SteamVR's settings back; $NAME was not removed." >&2
+    exit 1
+  fi
+}
+
+app_uninstall_extra() { rm -rf "$LEGACY_CONF"; }
+
+app_option() { return 1; }  # no options of its own
+
+UNINSTALL_NOTE="SteamVR settings restored."
+INSTALL_NOTE=""
+# --------------------------------------------------- end of FrameAwake only --
+
+say() { echo "$*"; }
+notify() { command -v notify-send >/dev/null && notify-send -i dialog-information "$NAME" "$1" 2>/dev/null || true; }
+autostart_enabled() { [ -e "$UNIT_DIR/steamvr.service.wants/$UNIT" ]; }
+
+# SIGTERM: the window closes cleanly (and the autostart service with it).
+stop_app() {
+  pkill -TERM -x "$EXE" 2>/dev/null || true
+  for _ in $(seq 1 50); do pgrep -x "$EXE" >/dev/null || break; sleep 0.1; done
+}
+
+# Opens the window again. With "Start with the headset" the autostart service
+# (started again by finish) opens it itself; a second window would close the first.
+restart_app() {
+  if autostart_enabled && systemctl --user is-active --quiet steamvr.service 2>/dev/null; then return 0; fi
+  [ -x "$PROG/$EXE" ] && { setsid "$PROG/$EXE" >/dev/null 2>&1 < /dev/null & }
+  return 0
+}
+
+# Launchers: the app menu entry (the Steam Frame "+" menu lists it) and a desktop shortcut.
+write_launchers() {
+  mkdir -p "$(dirname "$APP_LAUNCHER")"
+  cat > "$APP_LAUNCHER" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$NAME
+GenericName=$GENERIC_NAME
+Comment=$COMMENT
+Exec=$PROG/$EXE
+Icon=$PROG/icon.png
+StartupWMClass=$NAME
+Terminal=false
+Categories=$CATEGORIES
+StartupNotify=false
+EOF
+  chmod 644 "$APP_LAUNCHER"
+  rm -f "$DESKTOP_DIR/$APP.desktop"  # the lower-case name some versions used
+  if [ -d "$DESKTOP_DIR" ]; then
+    cp "$APP_LAUNCHER" "$DESKTOP_LAUNCHER"
+    chmod 755 "$DESKTOP_LAUNCHER"  # KDE only runs executable desktop files
+    command -v gio >/dev/null && gio set "$DESKTOP_LAUNCHER" metadata::trusted true 2>/dev/null || true
+  fi
+  mkdir -p "$(dirname "$CLI_LINK")"
+  ln -sfn "$PROG/$EXE" "$CLI_LINK"
+}
+
+# Everything in the data folder that is not app/, app.previous/, user/ or logs/
+# is a program file of the layout before app/ existed.
+remove_old_layout() {
+  find "$DATA" -mindepth 1 -maxdepth 1 ! -name app ! -name app.previous ! -name user ! -name logs \
+    -exec rm -rf {} +
+}
+
+# After the program changed: launchers, the app's own steps, and the autostart
+# unit rewritten for the program now in app/.
+finish() {
+  write_launchers
+  app_after_install
+  if autostart_enabled; then "$PROG/$EXE" autostart on >/dev/null 2>&1 || true; fi
+}
+
+install_app() {
+  local f
+  for f in $PACKAGE_FILES; do
+    [ -e "$SRC/$f" ] || { echo "The package is missing $f" >&2; exit 1; }
+  done
+  if [ "$(uname -m)" != "aarch64" ]; then
+    echo "Warning: this is not aarch64 ($(uname -m)). The package is built for the Steam Frame." >&2
+  fi
+  stop_app
+  # Leftovers of a cut-off build from source; the one this runs from is deleted by deploy.ps1.
+  for f in "$BUILD_LEFTOVERS"*; do
+    case "$SRC/" in "$f"/*) ;; *) rm -rf "$f" ;; esac
+  done
+  mkdir -p "$DATA" "$USER_DIR" "$LOGS"
+  app_migrate
+
+  # The new version is copied next to the old one and then swapped in with one
+  # rename, so an interrupted update leaves the old version working.
+  rm -rf "$DATA/app.new"
+  cp -a "$SRC/." "$DATA/app.new"
+  if [ -d "$PROG" ]; then
+    if mv --exchange "$DATA/app.new" "$PROG" 2>/dev/null; then
+      rm -rf "$PREV"
+      mv "$DATA/app.new" "$PREV"
+    else
+      rm -rf "$PREV"
+      mv "$PROG" "$PREV"
+      mv "$DATA/app.new" "$PROG"
+    fi
+  else
+    mv "$DATA/app.new" "$PROG"
+  fi
+  remove_old_layout
+  finish
+  say "$NAME $(cat "$PROG/VERSION") installed: $PROG"
+  [ -d "$PREV" ] && say "Previous version kept for rollback: $(cat "$PREV/VERSION" 2>/dev/null || echo '?')"
+  say "Open $NAME from the + menu. API: $CLI_LINK help"
+  [ -n "$INSTALL_NOTE" ] && say "$INSTALL_NOTE"
+  return 0
+}
+
+rollback() {
+  [ -d "$PREV" ] || { echo "There is no previous version to go back to." >&2; exit 1; }
+  stop_app
+  if ! mv --exchange "$PREV" "$PROG" 2>/dev/null; then
+    mv "$PROG" "$DATA/app.swap" && mv "$PREV" "$PROG" && mv "$DATA/app.swap" "$PREV"
+  fi
+  finish
+  say "$NAME is back at version $(cat "$PROG/VERSION" 2>/dev/null || echo '?')."
+  notify "Back at version $(cat "$PROG/VERSION" 2>/dev/null || echo '?')"
+}
+
+uninstall() {
+  local keep_settings="$1"
+  [ -x "$PROG/$EXE" ] && "$PROG/$EXE" autostart off >/dev/null 2>&1 || true
+  stop_app
+  app_before_uninstall
+  # The autostart unit, also when the program was already gone.
+  if [ -e "$UNIT_DIR/$UNIT" ] || [ -L "$UNIT_DIR/steamvr.service.wants/$UNIT" ]; then
+    systemctl --user stop "$UNIT" 2>/dev/null || true
+    rm -f "$UNIT_DIR/steamvr.service.wants/$UNIT" "$UNIT_DIR/$UNIT"
+    systemctl --user daemon-reload 2>/dev/null || true
+  fi
+  rm -f "$APP_LAUNCHER" "$DESKTOP_LAUNCHER" "$DESKTOP_DIR/$APP.desktop"
+  if [ -L "$CLI_LINK" ]; then
+    case "$(readlink "$CLI_LINK")" in "$DATA"/*) rm -f "$CLI_LINK" ;; esac
+  fi
+  app_uninstall_extra
+  rm -rf "$RUNTIME" "/tmp/$APP-$(id -u)" "$BUILD_LEFTOVERS"*
+  if [ "$keep_settings" = 1 ] && [ -d "$USER_DIR" ]; then
+    find "$DATA" -mindepth 1 -maxdepth 1 ! -name user -exec rm -rf {} +
+    say "$NAME removed. Settings kept in $USER_DIR."
+  else
+    rm -rf "$DATA"
+    say "$NAME removed completely."
+  fi
+  # Folders the app may have been the first to create: removed only when empty.
+  rmdir "$UNIT_DIR/steamvr.service.wants" "$(dirname "$CLI_LINK")" 2>/dev/null || true
+  [ -n "$UNINSTALL_NOTE" ] && say "$UNINSTALL_NOTE"
+  notify "$NAME removed. $UNINSTALL_NOTE"
+}
+
+restart=0 action=install keep=0
+for arg in "$@"; do
+  case "$arg" in
+    --restart) restart=1 ;;
+    --rollback) action=rollback ;;
+    --uninstall) action=uninstall ;;
+    --keep-settings) keep=1 ;;
+    *) app_option "$arg" && exit 0
+       echo "usage: $0 [--rollback|--uninstall [--keep-settings]] [--restart]" >&2
+       exit 2 ;;
+  esac
+done
+case "$action" in
+  install) install_app ;;
+  rollback) rollback ;;
+  uninstall) uninstall "$keep"; exit 0 ;;
+esac
+if [ "$restart" = 1 ]; then restart_app; fi
+exit 0

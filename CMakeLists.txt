@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(frameawake VERSION 1.0.0 LANGUAGES C CXX)
+project(frameawake VERSION 1.4.0 LANGUAGES C CXX)
 
 option(FRAMEAWAKE_BUILD_PANEL "Build the window" ON)
 option(FRAMEAWAKE_BUILD_TESTS "Build unit tests for the core" ON)
@@ -22,16 +22,20 @@ FetchContent_Declare(json
 # About page and `frameawake update`.
 set(FRAMEAWAKE_COMMIT "$ENV{GITHUB_SHA}" CACHE STRING "source commit of this build")
 set(FRAMEAWAKE_REPO "$ENV{GITHUB_REPOSITORY}" CACHE STRING "owner/name of the GitHub repository")
-add_compile_definitions(FRAMEAWAKE_COMMIT="${FRAMEAWAKE_COMMIT}" FRAMEAWAKE_REPO="${FRAMEAWAKE_REPO}")
+add_compile_definitions(FRAMEAWAKE_VERSION="${PROJECT_VERSION}" FRAMEAWAKE_COMMIT="${FRAMEAWAKE_COMMIT}"
+  FRAMEAWAKE_REPO="${FRAMEAWAKE_REPO}")
 
-# OpenVR headers only; the runtime library comes from the installed SteamVR and
-# is loaded at runtime (src/openvr_loader.cpp).
-FetchContent_Declare(openvr
-  GIT_REPOSITORY https://github.com/ValveSoftware/openvr.git
-  GIT_TAG v2.5.1
-  GIT_SHALLOW TRUE
-  SOURCE_SUBDIR headers-only)
-FetchContent_MakeAvailable(json openvr)
+# OpenVR: only its one header (openvr.h), downloaded and checked; the runtime
+# library comes from the installed SteamVR and is loaded at runtime (src/openvr_loader.cpp).
+# The whole OpenVR repository is ~200 MB, so it is not cloned.
+set(openvr_SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/openvr")
+if(NOT EXISTS "${openvr_SOURCE_DIR}/headers/openvr.h")
+  file(DOWNLOAD https://raw.githubusercontent.com/ValveSoftware/openvr/v2.5.1/headers/openvr.h
+    "${openvr_SOURCE_DIR}/headers/openvr.h"
+    EXPECTED_HASH SHA256=94e5545370159c85f87cd6e15dd3739f7c919fc7a6e869f5e4ed463533a07ed0
+    TLS_VERIFY ON)
+endif()
+FetchContent_MakeAvailable(json)
 
 # ---------------------------------------------------------------- core --
 add_library(frameawake_core STATIC
@@ -79,6 +83,10 @@ if(FRAMEAWAKE_BUILD_PANEL)
   install(FILES panel/icon.png DESTINATION .)
 endif()
 install(PROGRAMS packaging/install.sh packaging/uninstall.sh packaging/update.sh DESTINATION .)
+# VERSION next to the program: the installer shows it, and the About page reads
+# the one in app.previous/ to offer a rollback.
+file(WRITE "${CMAKE_BINARY_DIR}/VERSION" "${PROJECT_VERSION}\n")
+install(FILES "${CMAKE_BINARY_DIR}/VERSION" DESTINATION .)
 
 # --------------------------------------------------------------- tests --
 if(FRAMEAWAKE_BUILD_TESTS)

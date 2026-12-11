@@ -3,7 +3,7 @@ chcp 65001 >nul
 title Uninstall FrameAwake
 echo Remove FrameAwake from the Steam Frame
 echo ===================================
-echo Puts SteamVR back as it was and removes every file FrameAwake created.
+echo Removes FrameAwake and every file it created, settings included.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0packaging\deploy.ps1" -Uninstall %*
 echo.
