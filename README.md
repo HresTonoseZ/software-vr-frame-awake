@@ -99,6 +99,7 @@ No root: the read-only system partition is never touched. Uninstalling removes a
 |---|---|
 | `src/` | core: SteamVR settings, config, autostart, the API (`main.cpp`) |
 | `panel/` | the window |
+| `tools/` | `make_icon.py`: the icon, in one style with FrameAwake's, FrameFX's and FrameHands' |
 | `packaging/` | `get.sh`, `install.sh`, `uninstall.sh`, `update.sh`, `package.sh`, `deploy.ps1`, `build.ps1` |
 | `tests/` | unit tests |
 | `docs/` | screenshots |
