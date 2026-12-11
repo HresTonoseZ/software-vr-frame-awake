@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(frameawake VERSION 1.4.1 LANGUAGES C CXX)
+project(frameawake VERSION 1.4.2 LANGUAGES C CXX)
 
 option(FRAMEAWAKE_BUILD_PANEL "Build the window" ON)
 option(FRAMEAWAKE_BUILD_TESTS "Build unit tests for the core" ON)
