@@ -13,7 +13,11 @@
 #   ~/Desktop/FrameAwake.desktop               desktop shortcut
 #   ~/.local/bin/frameawake                    the API command (link into app/)
 #   ~/.config/systemd/user/frameawake-autostart.service   only with "Start with the headset"
+#   ~/.local/share/frameawake/presence/vrdevice_path      once turned on: SteamVR's driver asks it
+#   ~/.config/systemd/user/steamvr.service.d/frameawake-presence.conf   for the presence sensor
 #   $XDG_RUNTIME_DIR/frameawake/               locks in RAM, gone after reboot
+#   $XDG_RUNTIME_DIR/frameawake-proximity      the sensor as SteamVR reads it, in RAM; left pointing at
+#                                              the real sensor on uninstall (SteamVR may still read it)
 # Names: "FrameAwake" where people read it (window, menu, desktop shortcut),
 # "frameawake" for files, folders, commands and services.
 # No root, the read-only system partition is never touched.
@@ -93,11 +97,20 @@ app_before_uninstall() {
   fi
 }
 
-app_uninstall_extra() { rm -rf "$LEGACY_CONF"; }
+# Also when the program was already gone: SteamVR's PATH back to normal from its next start.
+PRESENCE_DROPIN="$UNIT_DIR/steamvr.service.d/frameawake-presence.conf"
+app_uninstall_extra() {
+  rm -rf "$LEGACY_CONF"
+  if [ -e "$PRESENCE_DROPIN" ]; then
+    rm -f "$PRESENCE_DROPIN"
+    rmdir "$UNIT_DIR/steamvr.service.d" 2>/dev/null || true
+    systemctl --user daemon-reload 2>/dev/null || true
+  fi
+}
 
 app_option() { return 1; }  # no options of its own
 
-UNINSTALL_NOTE="SteamVR settings restored."
+UNINSTALL_NOTE="SteamVR reads the presence sensor itself again."
 INSTALL_NOTE=""
 # --------------------------------------------------- end of FrameAwake only --
 

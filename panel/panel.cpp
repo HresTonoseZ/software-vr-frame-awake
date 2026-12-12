@@ -110,7 +110,7 @@ void Panel::set_enabled(bool on) {
   enabled_ = on;
   local_until_s_ = now_s_ + 6.0;
   api_->run({on ? "enable" : "disable"});
-  toast(on ? "On: the headset always counts as worn" : "Off: screens turn off as usual");
+  toast(on ? "On: SteamVR sees the headset worn" : "Off: screens turn off as usual");
 }
 
 void Panel::set_timeout(int minutes) {
@@ -179,6 +179,10 @@ std::string Panel::status_line(int* level) const {
     *level = 0;
     return "Off";
   }
+  if (!preview_ && st_.needs_restart && !api_->busy()) {
+    *level = 2;
+    return "Restart SteamVR to finish turning on";
+  }
   if (!preview_ && !st_.active && !api_->busy()) {  // window closed and no autostart: nothing applied
     *level = 2;
     return "Applying...";
@@ -188,6 +192,13 @@ std::string Panel::status_line(int* level) const {
     return "Applying...";
   }
   *level = 1;
+  if (timeout_min_ > 0 && !preview_ && st_.active && !st_.headset_on) {
+    if (!st_.worn_for_steamvr) return "On · headset off, screens off";
+    const int left = std::max(0, timeout_min_ * 60 - int(st_.off_for_s));
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "On · headset off, screens off in %d:%02d", left / 60, left % 60);
+    return buf;
+  }
   return timeout_min_ > 0 ? "On · screens off after " + timeout_text(timeout_min_) : "On · screens stay on";
 }
 
@@ -389,7 +400,19 @@ void Panel::draw_sidebar(float width, float height) {
 }
 
 void Panel::page_home() {
-  page_title("Home", "The headset stays awake when you take it off or when the presence sensor gets it wrong.");
+  page_title("Home",
+             "The headset stays awake when you take it off or when the presence sensor gets it wrong, "
+             "also while streaming from a PC.");
+  if (enabled_ && st_.needs_restart && !preview_) {
+    note("SteamVR has to restart once before FrameAwake can keep the headset awake. The image goes dark for "
+         "a few seconds and streaming to a PC reconnects.",
+         kWarn);
+    if (button("Restart SteamVR", true)) {
+      api_->run({"restart-steamvr"});
+      toast("Restarting SteamVR...", 6.0);
+    }
+    ImGui::Dummy(ImVec2(1, 24));
+  }
   if (switch_row("Start with the headset",
                  "Opens this window with your settings every time the headset starts. Closing it turns it off.",
                  autostart_))
@@ -410,8 +433,9 @@ void Panel::page_home() {
   if (picked >= 0) set_timeout(picked);
 
   ImGui::Dummy(ImVec2(1, 20));
-  note("FrameAwake works while this window is open; closing it lets the screens turn off as usual. "
-       "A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
+  note("SteamVR, and a PC streaming from the headset, see the headset worn until it has been off for the time "
+       "you choose; then the screens turn off as usual. FrameAwake works while this window is open; closing it "
+       "turns it off. A headset taken off keeps its screens lit: never leave the lenses facing the sun.");
 }
 
 void Panel::page_developers() {
@@ -421,7 +445,8 @@ void Panel::page_developers() {
   command_row("frameawake enable · disable · toggle", "Turn FrameAwake on or off; nothing is uninstalled");
   command_row("frameawake set timeout 10", "Turn the screens off 10 minutes after taking the headset off (1-1440)");
   command_row("frameawake set timeout never", "Never turn the screens off");
-  command_row("frameawake release · apply", "Put SteamVR back but keep the settings / apply them again");
+  command_row("frameawake release · apply", "SteamVR sees the real sensor again but the settings stay / apply them");
+  command_row("frameawake restart-steamvr", "Restart SteamVR: needed once after FrameAwake is first turned on");
   command_row("frameawake autostart on · off", "Start with the headset: settings stay active while SteamVR runs");
   command_row("frameawake update [--install]", "Check GitHub releases for a newer version, or install it");
   command_row("frameawake rollback", "Go back to the version before the last update");

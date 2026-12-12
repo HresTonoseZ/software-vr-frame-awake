@@ -16,8 +16,11 @@ struct UiStatus {
   bool enabled = false;
   int timeout_min = 0;  // 0 = never
   bool steamvr = false;
-  double off_after_s = 5.0;
   bool in_sync = true;
+  bool needs_restart = false;     // on, but SteamVR must restart once to read the sensor through FrameAwake
+  bool headset_on = false;        // the real sensor (while active)
+  bool worn_for_steamvr = false;  // what SteamVR sees (while active)
+  double off_for_s = 0;           // how long the headset has been off (while active)
   std::string settings_file;
   bool active = false;
   bool autostart = false;

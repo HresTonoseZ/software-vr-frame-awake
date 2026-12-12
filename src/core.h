@@ -1,5 +1,9 @@
-// FrameAwake core: keeps the Steam Frame from going to standby when it is
-// taken off, by changing two SteamVR power settings, and puts them back.
+// FrameAwake core: the saved choice, and SteamVR's power settings.
+//
+// FrameAwake keeps the headset awake by what SteamVR sees from the presence
+// sensor (presence.h), so SteamVR, and a PC streaming from the headset, keep
+// their own power settings. FrameAwake 1.0 and older changed two of them
+// instead; they are put back exactly as they were (original.json):
 //
 //   power.turnOffScreensTimeout     seconds from "headset off" to standby (SteamVR default 5)
 //   power.pauseCompositorOnStandby  pause the image in standby (default true)
@@ -32,16 +36,15 @@ constexpr const char* kTimeoutKey = "turnOffScreensTimeout";
 constexpr const char* kPauseKey = "pauseCompositorOnStandby";
 constexpr double kDefaultTimeout = 5.0;      // SteamVR's own defaults
 constexpr bool kDefaultPause = true;
-constexpr double kNeverSeconds = 31536000.0;  // "never": one year
 constexpr int kMaxMinutes = 24 * 60;
 
 // What the user wants. Stored in ~/.local/share/frameawake/user/config.json.
 struct Config {
   bool enabled = false;
-  int timeout_min = 0;  // 0 = never turn the screens off
+  int timeout_min = 0;  // minutes the headset stays on after it is taken off; 0 = always
 };
 
-// SteamVR's values before FrameAwake changed them, to put back exactly.
+// SteamVR's values before FrameAwake 1.0 or older changed them, to put back exactly.
 struct Original {
   bool file_existed = true;
   bool timeout_present = false;
@@ -53,10 +56,17 @@ struct Original {
 struct Status {
   Config cfg;
   bool steamvr_running = false;
-  bool active = false;                 // FrameAwake's values are in SteamVR now
-  double timeout_s = kDefaultTimeout;  // what SteamVR uses now
+  bool hook_installed = false;         // SteamVR reads the sensor through FrameAwake from its next start
+  bool steamvr_uses_hook = false;      // ... and the running SteamVR does
+  bool needs_steamvr_restart = false;  // on, but the running SteamVR started before the hook
+  bool active = false;                 // the watcher runs: FrameAwake decides what SteamVR sees
+  bool headset_on = false;             // the real sensor (while active)
+  bool worn_for_steamvr = false;       // what SteamVR sees now (while active)
+  double off_for_s = 0;                // how long the headset has been off (while active)
+  bool legacy_settings = false;        // power settings of FrameAwake 1.0 still in SteamVR
+  double timeout_s = kDefaultTimeout;  // SteamVR's own power settings, now
   bool pause = kDefaultPause;
-  bool in_sync = true;                 // SteamVR matches cfg
+  bool in_sync = true;                 // everything matches cfg
   std::string settings_file;
 };
 
@@ -76,7 +86,6 @@ bool file_exists(const std::string& path);
 
 Config load_config();
 bool save_config(const Config& c);
-double target_timeout_s(const Config& c);
 
 // Where SteamVR settings are written: live (SteamVR running) or the file.
 class Backend {
@@ -95,16 +104,16 @@ class Backend {
 std::unique_ptr<Backend> open_backend(bool allow_live = true);
 std::unique_ptr<Backend> open_file_backend(const std::string& vrsettings);
 
-// Reads what the settings file holds for our two keys (for Original).
+// Reads what the settings file holds for our two keys (tests write original.json from it).
 Original read_original_from_file(const std::string& vrsettings);
 
-// Makes SteamVR match `c` and saves `c`. On error returns false and leaves the
-// saved config as it was.
+// Saves `c`, and puts back SteamVR power settings an older FrameAwake changed.
+// On error returns false and leaves the saved config as it was. The watcher
+// (presence.h) is started and stopped by the caller.
 bool apply(const Config& c, Backend& be, std::string* err);
-// Puts SteamVR back as it was but keeps the config (the window does this when
-// it closes; `apply` brings the values back).
+// Puts back SteamVR power settings an older FrameAwake changed; keeps the config.
 bool release(Backend& be, std::string* err);
-// Puts SteamVR back as it was and forgets FrameAwake's state (config too).
+// The same, and forgets FrameAwake's state (config too).
 bool restore_all(Backend& be, std::string* err);
 
 Status status(Backend& be);

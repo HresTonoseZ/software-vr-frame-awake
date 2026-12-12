@@ -12,11 +12,16 @@ Keeps the **Steam Frame** awake when you take it off.
 The Steam Frame turns its screens off about 5 seconds after you take it off, or when the presence sensor gets it
 wrong. FrameAwake lets you choose how long the screens stay on: from 1 minute to 2 hours, or always.
 
+- Works on the headset and while **streaming from a PC**: the PC sees the headset worn too, so games do not pause
+  and the image does not go dark. Nothing to set up on the PC.
 - A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
 - **Start with the headset**: the window opens with your settings every time the headset starts.
 - All settings are remembered between restarts.
 - A JSON API, so other apps and scripts can control FrameAwake.
-- Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind. SteamVR's own settings come back exactly as they were.
+- Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind. SteamVR's own
+  settings are never changed.
+
+The first time you turn FrameAwake on, SteamVR has to restart once (the window has a button for it).
 
 Developer: **HresTonoseZ**
 
@@ -56,8 +61,9 @@ frameawake enable | disable | toggle
 frameawake set timeout 10            # screens off 10 minutes after taking the headset off (1-1440)
 frameawake set timeout never
 frameawake autostart on | off        # start with the headset
-frameawake apply | release           # apply the settings / put SteamVR back (the window does this)
-frameawake restore                   # put SteamVR back and forget FrameAwake's state
+frameawake apply | release           # apply the settings / SteamVR sees the real sensor (the window does this)
+frameawake restore                   # SteamVR reads the sensor itself again; forget FrameAwake's state
+frameawake restart-steamvr           # needed once after the first enable ("needs_steamvr_restart" in status)
 frameawake update [--install]        # check releases for a newer version / install it
 frameawake rollback                  # go back to the version before the last update
 ```
@@ -69,10 +75,23 @@ An open window shows changes made through the API at once.
 ## How it works
 
 SteamVR turns the screens off `power.turnOffScreensTimeout` seconds (5 by default) after the presence sensor reports
-that the headset was taken off. It also pauses the image (`power.pauseCompositorOnStandby`).
+that the headset was taken off, and pauses the image. While streaming, the PC's SteamVR does the same from what the
+headset reports. Changing that timeout on the headset does not help a PC, so FrameAwake changes what SteamVR sees
+from the sensor instead:
 
-FrameAwake sets that timeout to your choice and the pause to `false`. It changes them live through SteamVR's own
-`IVRSettings` and keeps the original values in `~/.local/share/frameawake/user/original.json` so it can put them back.
+1. When SteamVR starts, the headset driver runs `vrdevice_path prox_sensor` to find the sensor file
+   (`/sys/bus/iio/devices/iio:deviceN/in_proximity_raw`) and then reads that file all the time.
+2. A drop-in for `steamvr.service` puts FrameAwake's own `vrdevice_path` first in SteamVR's `PATH`. It answers
+   with `$XDG_RUNTIME_DIR/frameawake-proximity` and passes every other question to the system's script. Only
+   this needs the one SteamVR restart.
+3. That link normally points at the real sensor, so SteamVR behaves exactly as without FrameAwake. While
+   FrameAwake is on, a small watcher (`frameawake-presence.service`) replaces it with a file that reads "near".
+   The watcher reads the real sensor itself (near at the headset's own `prox_far`, from its EEPROM); once the
+   headset has been off for the time you chose, it points the link back at the real sensor. SteamVR, and the
+   PC, then turn the screens off in their own way. Put the headset on and it is worn at once.
+
+Turning FrameAwake off, closing its window or stopping the watcher points the link back at the real sensor.
+FrameAwake 1.0 changed SteamVR's power settings; they are put back exactly as they were.
 
 FrameAwake works while its window is open. **Start with the headset** adds a systemd user service that is bound to
 `steamvr.service`: it opens the window with your settings when the headset starts. Closing the window turns
@@ -89,6 +108,9 @@ FrameAwake off until the next start.
 | `~/Desktop/FrameAwake.desktop` | desktop shortcut |
 | `~/.local/bin/frameawake` | the API command |
 | `~/.config/systemd/user/frameawake-autostart.service` | only with **Start with the headset** |
+| `~/.local/share/frameawake/presence/vrdevice_path` | SteamVR's driver asks it for the presence sensor |
+| `~/.config/systemd/user/steamvr.service.d/frameawake-presence.conf` | puts that script first in SteamVR's `PATH` |
+| `$XDG_RUNTIME_DIR/frameawake-proximity` | the sensor as SteamVR reads it (RAM; after uninstall it points at the real sensor until reboot) |
 
 Names: **FrameAwake** where you read it (window, menu, shortcut), `frameawake` for files, commands and services.
 No root: the read-only system partition is never touched. Uninstalling removes all of the above.
@@ -97,7 +119,7 @@ No root: the read-only system partition is never touched. Uninstalling removes a
 
 | Path | What |
 |---|---|
-| `src/` | core: SteamVR settings, config, autostart, the API (`main.cpp`) |
+| `src/` | core: config, what SteamVR sees from the sensor (`presence.cpp`), autostart, the API (`main.cpp`) |
 | `panel/` | the window |
 | `tools/` | `make_icon.py`: the icon, in one style with FrameAwake's, FrameFX's and FrameHands' |
 | `packaging/` | `get.sh`, `install.sh`, `uninstall.sh`, `update.sh`, `package.sh`, `deploy.ps1`, `build.ps1` |

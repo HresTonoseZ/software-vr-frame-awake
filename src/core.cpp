@@ -1,6 +1,7 @@
 #include "core.h"
 
 #include "autostart.h"
+#include "presence.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -143,7 +144,6 @@ bool save_config(const Config& c) {
   return write_text_file_atomic(config_file(), j.dump(2) + "\n");
 }
 
-double target_timeout_s(const Config& c) { return c.timeout_min > 0 ? c.timeout_min * 60.0 : kNeverSeconds; }
 
 // ----------------------------------------------------------- file backend --
 
@@ -226,15 +226,6 @@ Original read_original_from_file(const std::string& vrsettings) {
 
 namespace {
 
-bool save_original(const Original& o) {
-  ojson j;
-  j["settings_file"] = vrsettings_path();
-  j["file_existed"] = o.file_existed;
-  j[kTimeoutKey] = o.timeout_present ? ojson{{"present", true}, {"value", o.timeout}} : ojson{{"present", false}};
-  j[kPauseKey] = o.pause_present ? ojson{{"present", true}, {"value", o.pause}} : ojson{{"present", false}};
-  return write_text_file_atomic(original_file(), j.dump(2) + "\n");
-}
-
 bool load_original(Original& o) {
   ojson j;
   if (!parse_file(original_file(), j) || !j.is_object()) return false;
@@ -270,22 +261,8 @@ bool put_back(Backend& be, const Original& o, std::string* err) {
 bool apply(const Config& c, Backend& be, std::string* err) {
   Config cfg = c;
   cfg.timeout_min = std::clamp(cfg.timeout_min, 0, kMaxMinutes);
-  if (cfg.enabled) {
-    // Remember SteamVR's own values once, before the first change.
-    if (!file_exists(original_file()) && !save_original(read_original_from_file(vrsettings_path()))) {
-      if (err) *err = "cannot write " + original_file();
-      return false;
-    }
-    if (!be.set_float(kTimeoutKey, target_timeout_s(cfg), err) || !be.set_bool(kPauseKey, false, err)) return false;
-  } else if (file_exists(original_file())) {
-    Original o;
-    if (!load_original(o)) {
-      if (err) *err = "cannot read " + original_file();
-      return false;
-    }
-    if (!put_back(be, o, err)) return false;
-    std::remove(original_file().c_str());
-  }
+  // SteamVR keeps its own power settings now: put back what FrameAwake 1.0 changed.
+  if (!release(be, err)) return false;
   if (!save_config(cfg)) {
     if (err) *err = "cannot write " + config_file();
     return false;
@@ -293,7 +270,25 @@ bool apply(const Config& c, Backend& be, std::string* err) {
   return true;
 }
 
+namespace {
+
+// FrameAwake 1.0's "never" (one year, no pause) without original.json: left by
+// a version that lost track of SteamVR's own values. SteamVR never sets it, so
+// it is FrameAwake's: SteamVR's defaults come back.
+constexpr double kLegacyNeverSeconds = 31536000.0;
+
+bool legacy_never_left(Backend& be) {
+  if (file_exists(original_file())) return false;
+  double timeout = kDefaultTimeout;
+  bool pause = kDefaultPause;
+  be.get(&timeout, &pause);
+  return std::fabs(timeout - kLegacyNeverSeconds) < 0.5 && !pause;
+}
+
+}  // namespace
+
 bool release(Backend& be, std::string* err) {
+  if (legacy_never_left(be)) return be.remove(kTimeoutKey, err) && be.remove(kPauseKey, err);
   if (!file_exists(original_file())) return true;
   Original o;
   if (!load_original(o)) {
@@ -306,6 +301,7 @@ bool release(Backend& be, std::string* err) {
 }
 
 bool restore_all(Backend& be, std::string* err) {
+  if (legacy_never_left(be) && !(be.remove(kTimeoutKey, err) && be.remove(kPauseKey, err))) return false;
   if (file_exists(original_file())) {
     Original o;
     if (!load_original(o)) {
@@ -328,11 +324,19 @@ Status status(Backend& be) {
   s.steamvr_running = be.live();
   s.settings_file = vrsettings_path();
   be.get(&s.timeout_s, &s.pause);
-  s.active = file_exists(original_file());
+  s.legacy_settings = file_exists(original_file()) || legacy_never_left(be);
+  s.hook_installed = presence::hook_installed();
+  s.steamvr_uses_hook = s.steamvr_running && presence::steamvr_uses_hook();
+  const presence::State ps = presence::read_state();
+  s.active = ps.running;
+  s.headset_on = ps.headset_on;
+  s.worn_for_steamvr = ps.worn_for_steamvr;
+  s.off_for_s = ps.off_for_s;
+  s.needs_steamvr_restart = s.cfg.enabled && s.steamvr_running && !s.steamvr_uses_hook;
   if (s.cfg.enabled)
-    s.in_sync = s.active && std::fabs(s.timeout_s - target_timeout_s(s.cfg)) < 0.5 && !s.pause;
+    s.in_sync = s.active && s.hook_installed && !s.needs_steamvr_restart && !s.legacy_settings;
   else
-    s.in_sync = !s.active;
+    s.in_sync = !s.active && !s.legacy_settings;
   return s;
 }
 
@@ -346,13 +350,19 @@ nlohmann::json status_json(const Status& s) {
   j["timeout_minutes"] = s.cfg.timeout_min;  // 0 = never
   j["never"] = s.cfg.timeout_min == 0;
   j["active"] = s.active;
+  j["headset_on"] = s.headset_on;
+  j["worn_for_steamvr"] = s.worn_for_steamvr;
+  j["off_for_seconds"] = s.off_for_s;
+  j["needs_steamvr_restart"] = s.needs_steamvr_restart;
   j["autostart"] = autostart::enabled("frameawake");
   j["window_open"] = autostart::lock_held("frameawake", "panel.lock");
   j["service_running"] = autostart::lock_held("frameawake", "service.lock");
   j["steamvr_running"] = s.steamvr_running;
-  j["screens_off_after_seconds"] = s.timeout_s;
-  j["pause_on_standby"] = s.pause;
+  j["steamvr_uses_frameawake"] = s.steamvr_uses_hook;
+  j["hook_installed"] = s.hook_installed;
   j["in_sync"] = s.in_sync;
+  j["steamvr_screens_off_after_seconds"] = s.timeout_s;  // SteamVR's own setting
+  j["steamvr_pause_on_standby"] = s.pause;
   j["settings_file"] = s.settings_file;
   return j;
 }

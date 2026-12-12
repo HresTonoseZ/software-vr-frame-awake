@@ -5,8 +5,10 @@
 //   frameawake enable | disable | toggle
 //   frameawake set timeout <minutes|never>
 //   frameawake apply                    re-apply the saved config
-//   frameawake release                  put SteamVR back, keep the config (window closed)
-//   frameawake restore                  put SteamVR back and forget FrameAwake's state
+//   frameawake release                  SteamVR sees the real sensor again, keep the config (window closed)
+//   frameawake restore                  the same, remove the hook and forget FrameAwake's state
+//   frameawake restart-steamvr          restart SteamVR (it reads the sensor through FrameAwake after it)
+//   frameawake presence                 the watcher (runs in frameawake-presence.service)
 //   frameawake update [--install]       check GitHub for a newer build / install it
 //   frameawake rollback                 go back to the version before the last update
 //   frameawake autostart on|off         start with the headset (keeps the settings while SteamVR runs)
@@ -28,6 +30,7 @@
 
 #include "autostart.h"
 #include "core.h"
+#include "presence.h"
 
 int run_panel();                                    // panel/main_panel.cpp
 int run_snapshot(const std::string& out, int page);  // panel/main_panel.cpp
@@ -48,17 +51,18 @@ int fail(const std::string& msg, bool pretty, int code = 1) {
 
 int usage() {
   std::fputs(
-      "FrameAwake: the Steam Frame stays on when you take it off.\n"
+      "FrameAwake: the Steam Frame stays on when you take it off, also while streaming from a PC.\n"
       "\n"
       "  frameawake                           open the window\n"
       "  frameawake status                    current state as JSON\n"
       "  frameawake enable | disable | toggle\n"
       "  frameawake set timeout <minutes|never>\n"
-      "                                       screens turn off this long after the headset\n"
+      "                                       SteamVR sees the headset worn this long after it\n"
       "                                       is taken off (1-1440 minutes, or never)\n"
       "  frameawake apply                     re-apply the saved settings\n"
-      "  frameawake release                   put SteamVR back, keep the settings\n"
-      "  frameawake restore                   put SteamVR back and forget FrameAwake's state\n"
+      "  frameawake release                   SteamVR sees the real sensor again, keep the settings\n"
+      "  frameawake restore                   the same, and forget FrameAwake's state\n"
+      "  frameawake restart-steamvr           restart SteamVR (needed once after the first enable)\n"
       "  frameawake update [--install]        check GitHub for a newer build, or install it\n"
       "  frameawake rollback                  go back to the version before the last update\n"
       "  frameawake autostart on|off          start with the headset: the settings stay active\n"
@@ -70,10 +74,24 @@ int usage() {
   return 2;
 }
 
+std::string self_dir();
+
+// On: our vrdevice_path for SteamVR and the watcher. Off: SteamVR sees the
+// real sensor (the hook stays: switching on again needs no SteamVR restart).
+bool sync_presence(const fa::Config& c, std::string* err) {
+  if (!c.enabled) {
+    fa::presence::stop_watcher();
+    return true;
+  }
+  if (!fa::presence::install_hook(err)) return false;
+  fa::presence::start_watcher(self_dir() + "/frameawake");
+  return true;
+}
+
 int change(const fa::Config& c, bool pretty) {
   auto be = fa::open_backend();
   std::string err;
-  if (!fa::apply(c, *be, &err)) return fail(err, pretty);
+  if (!fa::apply(c, *be, &err) || !sync_presence(fa::load_config(), &err)) return fail(err, pretty);
   print_json(fa::status_json(fa::status(*be)), pretty);
   return 0;
 }
@@ -141,12 +159,14 @@ int service() {
   {
     auto be = fa::open_backend();
     std::string err;
-    if (!fa::apply(fa::load_config(), *be, &err)) std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
+    if (!fa::apply(fa::load_config(), *be, &err) || !sync_presence(fa::load_config(), &err))
+      std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
   }
   autostart::open_window("frameawake", self_dir() + "/frameawake");
   int sig = 0;
   sigwait(&set, &sig);
   if (!autostart::lock_held("frameawake", "panel.lock")) {
+    fa::presence::stop_watcher();
     auto be = fa::open_backend();
     std::string err;
     if (!fa::release(*be, &err)) std::fprintf(stderr, "[frameawake] %s\n", err.c_str());
@@ -183,6 +203,13 @@ int main(int argc, char** argv) {
   if (cmd == "update") return update(install, pretty);
   if (cmd == "rollback") return rollback(pretty);
   if (cmd == "service") return service();
+  if (cmd == "presence") return fa::presence::run_watcher();
+  if (cmd == "restart-steamvr") {
+    if (std::system("systemctl --user restart --no-block steamvr.service >/dev/null 2>&1") != 0)
+      return fail("could not restart SteamVR", pretty);
+    print_json({{"ok", true}, {"restarting", true}}, pretty);
+    return 0;
+  }
   if (cmd == "autostart") {
     if (args.size() == 2 && (args[1] == "on" || args[1] == "off")) {
       std::string err;
@@ -225,6 +252,8 @@ int main(int argc, char** argv) {
     return fail("usage: frameawake set timeout <minutes|never>", pretty, 2);
   }
   if (cmd == "release" || cmd == "restore") {
+    fa::presence::stop_watcher();
+    if (cmd == "restore") fa::presence::remove_hook();
     auto be = fa::open_backend();
     std::string err;
     if (!(cmd == "release" ? fa::release(*be, &err) : fa::restore_all(*be, &err))) return fail(err, pretty);

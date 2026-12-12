@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(frameawake VERSION 1.0.1 LANGUAGES C CXX)
+project(frameawake VERSION 1.1.0 LANGUAGES C CXX)
 
 option(FRAMEAWAKE_BUILD_PANEL "Build the window" ON)
 option(FRAMEAWAKE_BUILD_TESTS "Build unit tests for the core" ON)
@@ -41,6 +41,7 @@ FetchContent_MakeAvailable(json)
 add_library(frameawake_core STATIC
   src/core.cpp
   src/autostart.cpp
+  src/presence.cpp
   src/live_backend.cpp
   src/openvr_loader.cpp)
 target_include_directories(frameawake_core PUBLIC src ${openvr_SOURCE_DIR}/headers)

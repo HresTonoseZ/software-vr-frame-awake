@@ -128,8 +128,11 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     status_.enabled = j.value("enabled", false);
     status_.timeout_min = j.value("timeout_minutes", 0);
     status_.steamvr = j.value("steamvr_running", false);
-    status_.off_after_s = j.value("screens_off_after_seconds", 5.0);
     status_.in_sync = j.value("in_sync", true);
+    status_.needs_restart = j.value("needs_steamvr_restart", false);
+    status_.headset_on = j.value("headset_on", false);
+    status_.worn_for_steamvr = j.value("worn_for_steamvr", false);
+    status_.off_for_s = j.value("off_for_seconds", 0.0);
     status_.active = j.value("active", false);
     status_.autostart = j.value("autostart", false);
     status_.settings_file = j.value("settings_file", std::string());
