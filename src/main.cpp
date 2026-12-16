@@ -117,6 +117,23 @@ std::string self_dir() {
   return p.substr(0, p.rfind('/'));
 }
 
+// Runs ARGS in a scope of its own (systemd-run --scope), out of the window's: the window runs as a transient
+// service, and when the installer closes it, systemd stops everything left in that service, the updater and
+// installer too (they died before installing, and the window stayed closed). Plain exec without systemd-run.
+// (The same as in FrameHands.)
+[[noreturn]] void exec_detached(std::vector<std::string> a) {
+  std::vector<std::string> sd = {"systemd-run", "--user", "--scope", "--collect", "--quiet", "--"};
+  sd.insert(sd.end(), a.begin(), a.end());
+  for (auto* list : {&sd, &a}) {
+    std::vector<char*> argv;
+    for (std::string& s : *list) argv.push_back(s.data());
+    argv.push_back(nullptr);
+    execvp(argv[0], argv.data());
+  }
+  std::fprintf(stderr, "cannot run %s\n", a[0].c_str());
+  std::_Exit(127);
+}
+
 // Hands over to update.sh (exec, so that the installer's "stop the window"
 // does not stop this process too).
 int update(bool install, bool pretty) {
@@ -129,6 +146,7 @@ int update(bool install, bool pretty) {
   if (install) {
     a.insert(a.end(), {"--stop", "frameawake", "--restart", dir + "/frameawake"});
   }
+  if (install) exec_detached(a);
   std::vector<char*> argv;
   for (std::string& s : a) argv.push_back(s.data());
   argv.push_back(nullptr);
@@ -141,8 +159,8 @@ int update(bool install, bool pretty) {
 int rollback(bool pretty) {
   const std::string script = self_dir() + "/install.sh";
   if (access(script.c_str(), R_OK) != 0) return fail("install.sh not found next to frameawake", pretty);
-  execlp("bash", "bash", script.c_str(), "--rollback", "--restart", (char*)nullptr);
-  return fail("cannot run bash", pretty);
+  (void)pretty;
+  exec_detached({"bash", script, "--rollback", "--restart"});
 }
 
 // Runs while SteamVR runs (started by the autostart unit): applies the saved
