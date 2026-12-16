@@ -9,7 +9,9 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -103,11 +105,73 @@ std::string hook_script() {
          "exec \"$REAL\" \"$@\"\n";
 }
 
+// Splits a systemd Environment= value into its assignments ("A=b" "C=d e" ...).
+std::vector<std::string> env_assignments(const std::string& v) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quoted = false, any = false;
+  for (char ch : v) {
+    if (ch == '"') {
+      quoted = !quoted;
+      any = true;
+    } else if (!quoted && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
+      if (any) out.push_back(cur);
+      cur.clear();
+      any = false;
+    } else {
+      cur += ch;
+      any = true;
+    }
+  }
+  if (any) out.push_back(cur);
+  return out;
+}
+
+std::string command_output(const std::string& cmd) {
+  std::string out;
+  if (FILE* p = popen((cmd + " 2>/dev/null").c_str(), "r")) {
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), p)) > 0) out.append(buf, n);
+    pclose(p);
+  }
+  return out;
+}
+
+// The PATH steamvr.service has without FrameAwake: its own Environment= lines (every
+// unit file and drop-in but ours), else the user manager's PATH. Keeping it means
+// FrameAwake only puts its folder in front, and a PATH Valve sets is not lost.
+std::string service_path_without_us() {
+  std::string path;
+  bool ours = false;
+  std::istringstream unit(command_output("systemctl --user cat steamvr.service"));
+  for (std::string line; std::getline(unit, line);) {
+    if (line.rfind("# /", 0) == 0) {  // "# /path/of/the/next/file"
+      ours = line.substr(2) == dropin_file();
+      continue;
+    }
+    if (ours || line.rfind("Environment=", 0) != 0) continue;
+    for (const std::string& a : env_assignments(line.substr(12)))
+      if (a.rfind("PATH=", 0) == 0) path = a.substr(5);  // the last one wins, as in systemd
+  }
+  if (path.empty()) {
+    std::istringstream env(command_output("systemctl --user show-environment"));
+    for (std::string line; std::getline(env, line);)
+      if (line.rfind("PATH=", 0) == 0) path = line.substr(5);
+  }
+  // Never our own folder twice, and never an empty PATH.
+  std::string kept;
+  std::istringstream parts(path);
+  for (std::string dir; std::getline(parts, dir, ':');)
+    if (!dir.empty() && dir != hook_dir()) kept += (kept.empty() ? "" : ":") + dir;
+  return kept.empty() ? "/usr/local/bin:/usr/bin" : kept;
+}
+
 std::string dropin_text() {
   return "# FrameAwake: SteamVR reads the presence sensor through FrameAwake (removed on uninstall)\n"
          "[Service]\n"
          "Environment=\"PATH=" +
-         hook_dir() + ":/usr/local/bin:/usr/bin\"\n";
+         hook_dir() + ":" + service_path_without_us() + "\"\n";
 }
 
 double now_s() {

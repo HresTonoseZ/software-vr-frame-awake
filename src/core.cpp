@@ -15,6 +15,7 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 namespace fa {
 
@@ -108,19 +109,25 @@ bool write_text_file_atomic(const std::string& path, const std::string& text) {
   const size_t slash = path.rfind('/');
   if (slash != std::string::npos && !make_dirs(path.substr(0, slash))) return false;
   const std::string tmp = path + ".tmp-frameawake";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f << text;
-    if (!f.good()) return false;
-  }
   struct stat st;
-  if (stat(path.c_str(), &st) == 0) chmod(tmp.c_str(), st.st_mode & 0777);
-  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    std::remove(tmp.c_str());
-    return false;
+  const bool existed = stat(path.c_str(), &st) == 0;
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd < 0) return false;
+  if (existed) fchmod(fd, st.st_mode & 0777);  // keep the file's permissions
+  bool ok = true;
+  for (size_t done = 0; ok && done < text.size();) {
+    const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) ok = false;
+    else done += size_t(n);
   }
-  return true;
+  // On the disk before the rename: if the battery dies right then, the old file or the
+  // new one is there afterwards, never an empty one.
+  ok = ok && ::fsync(fd) == 0;
+  ok = ::close(fd) == 0 && ok;
+  if (ok && std::rename(tmp.c_str(), path.c_str()) == 0) return true;
+  std::remove(tmp.c_str());
+  return false;
 }
 
 bool file_exists(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
@@ -133,7 +140,7 @@ Config load_config() {
   if (!parse_file(config_file(), j) || !j.is_object()) return c;
   if (j.contains("enabled") && j["enabled"].is_boolean()) c.enabled = j["enabled"].get<bool>();
   if (j.contains("timeout_minutes") && j["timeout_minutes"].is_number())
-    c.timeout_min = std::clamp(j["timeout_minutes"].get<int>(), 0, kMaxMinutes);
+    c.timeout_min = int(std::clamp(j["timeout_minutes"].get<double>(), 0.0, double(kMaxMinutes)));
   return c;
 }
 
@@ -229,16 +236,23 @@ namespace {
 bool load_original(Original& o) {
   ojson j;
   if (!parse_file(original_file(), j) || !j.is_object()) return false;
-  o.file_existed = j.value("file_existed", true);
-  auto take = [&](const char* k, bool& present, auto& value) {
-    if (j.contains(k) && j[k].is_object() && j[k].value("present", false) && j[k].contains("value")) {
-      present = true;
-      value = j[k]["value"].get<std::decay_t<decltype(value)>>();
-    }
-  };
-  take(kTimeoutKey, o.timeout_present, o.timeout);
-  take(kPauseKey, o.pause_present, o.pause);
-  return true;
+  // A value of the wrong type (a hand-edited or damaged file) counts as no file, not a crash.
+  try {
+    Original r;
+    r.file_existed = j.value("file_existed", true);
+    auto take = [&](const char* k, bool& present, auto& value) {
+      if (j.contains(k) && j[k].is_object() && j[k].value("present", false) && j[k].contains("value")) {
+        present = true;
+        value = j[k]["value"].get<std::decay_t<decltype(value)>>();
+      }
+    };
+    take(kTimeoutKey, r.timeout_present, r.timeout);
+    take(kPauseKey, r.pause_present, r.pause);
+    o = r;
+    return true;
+  } catch (const nlohmann::json::exception&) {
+    return false;
+  }
 }
 
 bool put_back(Backend& be, const Original& o, std::string* err) {
